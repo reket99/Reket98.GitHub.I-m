@@ -1,0 +1,887 @@
+# Kotlin/JVM, Android, and Spring/Ktor security rules for Semgrep.
+# Usage: semgrep scan --config semgrep-kotlin-security.yml <source-dir>
+rules:
+  - id: kotlin.security.common.jdbc-sql-concatenation
+    languages: [kotlin]
+    severity: WARNING
+    message: "A JDBC Statement executes SQL built by concatenation. Bind values with PreparedStatement parameters."
+    metadata: {category: security, cwe: "CWE-89", confidence: MEDIUM}
+    patterns:
+      - pattern-either:
+          - pattern: $STMT.executeQuery($PREFIX + $VALUE)
+          - pattern: $STMT.executeUpdate($PREFIX + $VALUE)
+          - pattern: $STMT.execute($PREFIX + $VALUE)
+          - pattern: $STMT.addBatch($PREFIX + $VALUE)
+      - metavariable-regex:
+          metavariable: $PREFIX
+          regex: '(?is)^"\s*(?:select|insert|update|delete|with|merge)\b'
+
+  - id: kotlin.security.common.jdbc-sql-interpolation
+    languages: [kotlin]
+    severity: WARNING
+    message: "A JDBC Statement executes interpolated SQL. Use a parameterized PreparedStatement."
+    metadata: {category: security, cwe: "CWE-89", confidence: MEDIUM}
+    patterns:
+      - pattern-either:
+          - pattern: $STMT.executeQuery($QUERY)
+          - pattern: $STMT.executeUpdate($QUERY)
+          - pattern: $STMT.execute($QUERY)
+          - pattern: $STMT.addBatch($QUERY)
+      - metavariable-regex:
+          metavariable: $QUERY
+          regex: '(?is)^"\s*(?:select|insert|update|delete|with|merge)\b.*\$(?:\x7b[A-Za-z_]|[A-Za-z_])'
+
+  - id: kotlin.security.common.runtime-exec-untrusted-input
+    languages: [kotlin]
+    severity: ERROR
+    message: "Untrusted input reaches Runtime.exec. Use a fixed executable and pass validated arguments without a shell."
+    metadata: {category: security, cwe: "CWE-78", confidence: HIGH}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: readLine()
+          - pattern: $REQUEST.getParameter(...)
+          - pattern: $REQUEST.getHeader(...)
+          - pattern: $CALL.parameters[$KEY]
+          - pattern: $CALL.request.queryParameters[$KEY]
+          - pattern: $CALL.receiveText()
+    pattern-sinks:
+      - pattern-either:
+          - pattern: Runtime.getRuntime().exec($CMD)
+          - pattern: Runtime.getRuntime().exec($CMD, ...)
+
+  - id: kotlin.security.common.processbuilder-untrusted-input
+    languages: [kotlin]
+    severity: ERROR
+    message: "Untrusted input reaches ProcessBuilder. Use fixed commands and validate each argument."
+    metadata: {category: security, cwe: "CWE-78", confidence: HIGH}
+    mode: taint
+    pattern-sources:
+      - pattern-either:
+          - pattern: readLine()
+          - pattern: $REQUEST.getParameter(...)
+          - pattern: $REQUEST.getHeader(...)
+          - pattern: $CALL.parameters[$KEY]
+          - pattern: $CALL.request.queryParameters[$KEY]
+          - pattern: $CALL.receiveText()
+    pattern-sinks:
+      - pattern-either:
+          - pattern: ProcessBuilder($CMD, ...)
+          - pattern: $BUILDER.command($CMD, ...)
+
+  - id: kotlin.security.common.md5-digest
+    languages: [kotlin]
+    severity: WARNING
+    message: "MD5 is unsuitable for security-sensitive hashing. Use a modern password KDF or SHA-256 as appropriate."
+    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
+    pattern: MessageDigest.getInstance("MD5")
+
+  - id: kotlin.security.common.sha1-digest
+    languages: [kotlin]
+    severity: WARNING
+    message: "SHA-1 is unsuitable for collision-resistant security uses. Use SHA-256 or a password KDF as appropriate."
+    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
+    pattern-either:
+      - pattern: MessageDigest.getInstance("SHA-1")
+      - pattern: MessageDigest.getInstance("SHA1")
+
+  - id: kotlin.security.common.des-cipher
+    languages: [kotlin]
+    severity: ERROR
+    message: "DES has inadequate key strength. Use authenticated encryption such as AES-GCM."
+    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
+    patterns:
+      - pattern: Cipher.getInstance($TRANSFORMATION)
+      - metavariable-regex:
+          metavariable: $TRANSFORMATION
+          regex: '(?i)^"DES(?:/|")'
+
+  - id: kotlin.security.common.triple-des-cipher
+    languages: [kotlin]
+    severity: WARNING
+    message: "Triple DES is deprecated for new encryption. Use authenticated encryption such as AES-GCM."
+    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
+    patterns:
+      - pattern: Cipher.getInstance($TRANSFORMATION)
+      - metavariable-regex:
+          metavariable: $TRANSFORMATION
+          regex: '(?i)^"(?:DESede|TripleDES)(?:/|")'
+
+  - id: kotlin.security.common.rc4-cipher
+    languages: [kotlin]
+    severity: ERROR
+    message: "RC4 is insecure. Use authenticated encryption such as AES-GCM."
+    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
+    patterns:
+      - pattern: Cipher.getInstance($TRANSFORMATION)
+      - metavariable-regex:
+          metavariable: $TRANSFORMATION
+          regex: '(?i)^"(?:RC4|ARCFOUR)(?:/|")'
+
+  - id: kotlin.security.common.aes-ecb-cipher
+    languages: [kotlin]
+    severity: WARNING
+    message: "AES-ECB reveals repeated plaintext patterns. Use an authenticated mode such as AES-GCM."
+    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
+    patterns:
+      - pattern: Cipher.getInstance($TRANSFORMATION)
+      - metavariable-regex:
+          metavariable: $TRANSFORMATION
+          regex: '(?i)^"AES/ECB(?:/|")'
+
+  - id: kotlin.security.common.constant-iv
+    languages: [kotlin]
+    severity: WARNING
+    message: "This IV is fixed in source code. Generate a fresh IV or nonce for each encryption operation."
+    metadata: {category: security, cwe: "CWE-329", confidence: HIGH}
+    pattern-either:
+      - pattern: IvParameterSpec("$IV".toByteArray())
+      - pattern: IvParameterSpec("$IV".toByteArray($CHARSET))
+
+  - id: kotlin.security.common.hardcoded-secretkeyspec-key
+    languages: [kotlin]
+    severity: ERROR
+    message: "A hardcoded encryption key is embedded in source. Load key material from a managed secret store."
+    metadata: {category: security, cwe: "CWE-321", confidence: HIGH}
+    pattern-either:
+      - pattern: SecretKeySpec("$KEY".toByteArray(), $ALGORITHM)
+      - pattern: SecretKeySpec("$KEY".toByteArray($CHARSET), $ALGORITHM)
+
+  - id: kotlin.security.common.hardcoded-pbe-password
+    languages: [kotlin]
+    severity: ERROR
+    message: "A hardcoded password is used to derive an encryption key. Source it from a protected secret store."
+    metadata: {category: security, cwe: "CWE-259", confidence: HIGH}
+    pattern-either:
+      - pattern: PBEKeySpec("$PASSWORD".toCharArray(), ...)
+      - pattern: PBEKeySpec("$PASSWORD".toCharArray())
+
+  - id: kotlin.security.common.predictable-random-key
+    languages: [kotlin]
+    severity: WARNING
+    message: "A cryptographic key is generated with Kotlin Random. Use SecureRandom or KeyGenerator."
+    metadata: {category: security, cwe: "CWE-338", confidence: HIGH}
+    pattern-either:
+      - pattern: SecretKeySpec(Random.nextBytes($SIZE), $ALGORITHM)
+      - pattern: SecretKeySpec(Random.Default.nextBytes($SIZE), $ALGORITHM)
+      - pattern: SecretKeySpec(kotlin.random.Random.nextBytes($SIZE), $ALGORITHM)
+
+  - id: kotlin.security.common.trust-all-certificates
+    languages: [kotlin]
+    severity: ERROR
+    message: "The TLS trust manager accepts server certificates without validation. Delegate to the platform trust manager."
+    metadata: {category: security, cwe: "CWE-295", confidence: HIGH}
+    pattern-either:
+      - pattern: |
+          override fun checkServerTrusted($CHAIN: Array<X509Certificate>, $AUTH_TYPE: String) {}
+      - pattern: |
+          override fun checkServerTrusted($CHAIN: Array<out X509Certificate>?, $AUTH_TYPE: String?) {}
+
+  - id: kotlin.security.common.accept-all-hostnames
+    languages: [kotlin]
+    severity: ERROR
+    message: "Hostname verification always succeeds. Verify the certificate against the requested hostname."
+    metadata: {category: security, cwe: "CWE-297", confidence: HIGH}
+    pattern-either:
+      - pattern: 'HostnameVerifier { $HOST, $SESSION -> true }'
+      - pattern: |
+          override fun verify($HOST: String, $SESSION: SSLSession): Boolean = true
+      - pattern: |
+          override fun verify($HOST: String, $SESSION: SSLSession): Boolean { return true }
+
+  - id: kotlin.security.common.request-object-deserialization
+    languages: [kotlin]
+    severity: ERROR
+    message: "Java objects are deserialized directly from a request stream. Use a safe structured format and validate the data."
+    metadata: {category: security, cwe: "CWE-502", confidence: HIGH}
+    pattern-either:
+      - pattern: ObjectInputStream($REQUEST.inputStream).readObject()
+      - pattern: ObjectInputStream($REQUEST.getInputStream()).readObject()
+      - pattern: |
+          val $INPUT = ObjectInputStream($REQUEST.inputStream)
+          ...
+          $INPUT.readObject()
+      - pattern: |
+          val $INPUT = ObjectInputStream($REQUEST.getInputStream())
+          ...
+          $INPUT.readObject()
+
+  - id: kotlin.security.common.xxe-documentbuilder
+    languages: [kotlin]
+    severity: ERROR
+    message: "DocumentBuilderFactory explicitly enables external XML entities or DTDs. Disable external resolution."
+    metadata: {category: security, cwe: "CWE-611", confidence: HIGH}
+    patterns:
+      - pattern-inside: "val $FACTORY = DocumentBuilderFactory.newInstance()\n..."
+      - pattern-either:
+          - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-general-entities", true)
+          - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-parameter-entities", true)
+          - pattern: $FACTORY.setFeature("http://apache.org/xml/features/disallow-doctype-decl", false)
+
+  - id: kotlin.security.common.xxe-saxparser
+    languages: [kotlin]
+    severity: ERROR
+    message: "SAXParserFactory explicitly enables external XML entities or DTDs. Disable external resolution."
+    metadata: {category: security, cwe: "CWE-611", confidence: HIGH}
+    patterns:
+      - pattern-inside: |
+          val $FACTORY = SAXParserFactory.newInstance()
+          ...
+      - pattern-either:
+          - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-general-entities", true)
+          - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-parameter-entities", true)
+          - pattern: $FACTORY.setFeature("http://apache.org/xml/features/disallow-doctype-decl", false)
+
+  - id: kotlin.security.common.xxe-xmlinputfactory
+    languages: [kotlin]
+    severity: ERROR
+    message: "XMLInputFactory is configured to resolve external XML entities. Disable external entity support."
+    metadata: {category: security, cwe: "CWE-611", confidence: HIGH}
+    patterns:
+      - pattern-either:
+          - pattern-inside: "val $FACTORY = XMLInputFactory.newFactory()\n..."
+          - pattern-inside: "val $FACTORY = XMLInputFactory.newInstance()\n..."
+      - pattern-either:
+          - pattern: $FACTORY.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, true)
+          - pattern: $FACTORY.setProperty("javax.xml.stream.isSupportingExternalEntities", true)
+  - id: kotlin.security.android.webview-javascript-intent-content
+    languages: [kotlin]
+    severity: INFO
+    message: >-
+      This WebView enables JavaScript and loads a URL or page taken from an Intent.
+      Validate an allowlisted origin or render trusted content before enabling JavaScript.
+    metadata:
+      category: security
+      technology: [android, webview]
+      cwe: ["CWE-79"]
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: |
+          $WEBVIEW.settings.javaScriptEnabled = true
+          ...
+          $WEBVIEW.loadUrl($INTENT.getStringExtra(...))
+      - pattern: |
+          $WEBVIEW.settings.javaScriptEnabled = true
+          ...
+          $WEBVIEW.loadData($INTENT.getStringExtra(...), ...)
+      - pattern: |
+          $WEBVIEW.settings.setJavaScriptEnabled(true)
+          ...
+          $WEBVIEW.loadUrl($INTENT.getStringExtra(...))
+
+  - id: kotlin.security.android.webview-file-access-enabled
+    languages: [kotlin]
+    severity: WARNING
+    message: >-
+      WebView file access is enabled. Disable it unless local files are required,
+      and do not load content from untrusted origins.
+    metadata:
+      category: security
+      technology: [android, webview]
+      cwe: ["CWE-552"]
+      confidence: HIGH
+    pattern-either:
+      - pattern: $WEBVIEW.settings.allowFileAccess = true
+      - pattern: $WEBVIEW.settings.setAllowFileAccess(true)
+
+  - id: kotlin.security.android.webview-universal-file-url-access
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      Allowing file URLs to access any origin exposes local WebView data.
+      Keep allowUniversalAccessFromFileURLs disabled.
+    metadata:
+      category: security
+      technology: [android, webview]
+      cwe: ["CWE-552"]
+      confidence: HIGH
+    pattern-either:
+      - pattern: $WEBVIEW.settings.allowUniversalAccessFromFileURLs = true
+      - pattern: $WEBVIEW.settings.setAllowUniversalAccessFromFileURLs(true)
+
+  - id: kotlin.security.android.webview-file-url-access
+    languages: [kotlin]
+    severity: WARNING
+    message: >-
+      File URLs are allowed to access other file URLs in this WebView.
+      Disable this setting unless the app requires it and all loaded content is trusted.
+    metadata:
+      category: security
+      technology: [android, webview]
+      cwe: ["CWE-552"]
+      confidence: HIGH
+    pattern-either:
+      - pattern: $WEBVIEW.settings.allowFileAccessFromFileURLs = true
+      - pattern: $WEBVIEW.settings.setAllowFileAccessFromFileURLs(true)
+
+  - id: kotlin.security.android.webview-mixed-content-always-allow
+    languages: [kotlin]
+    severity: WARNING
+    message: >-
+      This WebView allows HTTP subresources on HTTPS pages. Use
+      MIXED_CONTENT_NEVER_ALLOW so network content stays protected by TLS.
+    metadata:
+      category: security
+      technology: [android, webview]
+      cwe: ["CWE-319"]
+      confidence: HIGH
+    pattern-either:
+      - pattern: $WEBVIEW.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+      - pattern: $WEBVIEW.settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW)
+
+  - id: kotlin.security.android.webview-debugging-enabled
+    languages: [kotlin]
+    severity: INFO
+    message: >-
+      WebView debugging is enabled. Gate this call behind a debug-only build
+      condition so it cannot be active in production.
+    metadata:
+      category: security
+      technology: [android, webview]
+      cwe: ["CWE-489"]
+      confidence: HIGH
+    pattern: WebView.setWebContentsDebuggingEnabled(true)
+
+  - id: kotlin.security.android.webview-ssl-error-proceed
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      This WebView continues after a TLS certificate error. Cancel the load
+      and show an error instead of calling proceed().
+    metadata:
+      category: security
+      technology: [android, webview]
+      cwe: ["CWE-295"]
+      confidence: HIGH
+    patterns:
+      - pattern-either:
+          - pattern: $HANDLER.proceed()
+          - pattern: $HANDLER?.proceed()
+      - pattern-inside: |
+          fun onReceivedSslError(...) {
+            ...
+          }
+
+  - id: kotlin.security.android.webview-javascript-interface
+    languages: [kotlin]
+    severity: INFO
+    message: >-
+      A JavaScript interface is exposed to WebView content. Load only trusted
+      origins, minimize exposed methods, and avoid exposing sensitive actions.
+    metadata:
+      category: security
+      technology: [android, webview]
+      cwe: ["CWE-749"]
+      confidence: MEDIUM
+    pattern: $WEBVIEW.addJavascriptInterface($OBJECT, $NAME)
+
+  - id: kotlin.security.android.webview-cleartext-url
+    languages: [kotlin]
+    severity: WARNING
+    message: >-
+      This WebView loads a literal HTTP URL. Use HTTPS and reject cleartext
+      redirects for sensitive content.
+    metadata:
+      category: security
+      technology: [android, webview]
+      cwe: ["CWE-319"]
+      confidence: HIGH
+    patterns:
+      - pattern: '$WEBVIEW.loadUrl("$URL")'
+      - metavariable-regex:
+          metavariable: $URL
+          regex: '^http://'
+
+  - id: kotlin.security.android.pending-intent-zero-flags
+    languages: [kotlin]
+    severity: WARNING
+    message: >-
+      This PendingIntent uses zero flags. Choose FLAG_IMMUTABLE unless the
+      receiver must modify the intent, and specify mutability explicitly.
+    metadata:
+      category: security
+      technology: [android, pendingintent]
+      cwe: ["CWE-926"]
+      confidence: HIGH
+    pattern-either:
+      - pattern: PendingIntent.getActivity(..., 0)
+      - pattern: PendingIntent.getBroadcast(..., 0)
+      - pattern: PendingIntent.getService(..., 0)
+      - pattern: PendingIntent.getForegroundService(..., 0)
+
+  - id: kotlin.security.android.pending-intent-mutable-implicit
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      A mutable PendingIntent wraps an implicit Intent. Set an explicit
+      component or make the PendingIntent immutable to prevent redirection.
+    metadata:
+      category: security
+      technology: [android, pendingintent]
+      cwe: ["CWE-926"]
+      confidence: HIGH
+    pattern-either:
+      - pattern: PendingIntent.getActivity(..., Intent($ACTION), PendingIntent.FLAG_MUTABLE)
+      - pattern: PendingIntent.getBroadcast(..., Intent($ACTION), PendingIntent.FLAG_MUTABLE)
+      - pattern: PendingIntent.getService(..., Intent($ACTION), PendingIntent.FLAG_MUTABLE)
+
+  - id: kotlin.security.android.world-readable-file
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      A world-readable file or preference store can expose app data to other
+      apps. Use MODE_PRIVATE and restrict access to the app.
+    metadata:
+      category: security
+      technology: [android, storage]
+      cwe: ["CWE-732"]
+      confidence: HIGH
+    pattern-either:
+      - pattern: $CONTEXT.openFileOutput(..., Context.MODE_WORLD_READABLE)
+      - pattern: $CONTEXT.getSharedPreferences(..., Context.MODE_WORLD_READABLE)
+      - pattern: openFileOutput(..., Context.MODE_WORLD_READABLE)
+      - pattern: getSharedPreferences(..., Context.MODE_WORLD_READABLE)
+      - pattern: $CONTEXT.openFileOutput(..., MODE_WORLD_READABLE)
+      - pattern: $CONTEXT.getSharedPreferences(..., MODE_WORLD_READABLE)
+
+  - id: kotlin.security.android.world-writable-file
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      A world-writable file or preference store can be modified by other
+      apps. Use MODE_PRIVATE and restrict access to the app.
+    metadata:
+      category: security
+      technology: [android, storage]
+      cwe: ["CWE-732"]
+      confidence: HIGH
+    pattern-either:
+      - pattern: $CONTEXT.openFileOutput(..., Context.MODE_WORLD_WRITEABLE)
+      - pattern: $CONTEXT.getSharedPreferences(..., Context.MODE_WORLD_WRITEABLE)
+      - pattern: openFileOutput(..., Context.MODE_WORLD_WRITEABLE)
+      - pattern: getSharedPreferences(..., Context.MODE_WORLD_WRITEABLE)
+      - pattern: $CONTEXT.openFileOutput(..., MODE_WORLD_WRITEABLE)
+      - pattern: $CONTEXT.getSharedPreferences(..., MODE_WORLD_WRITEABLE)
+
+  - id: kotlin.security.android.sensitive-value-in-log
+    languages: [kotlin]
+    severity: INFO
+    message: >-
+      A value whose name suggests a credential or token is written to Android
+      logs. Remove sensitive values from diagnostic output.
+    metadata:
+      category: security
+      technology: [android, logging]
+      cwe: ["CWE-532"]
+      confidence: LOW
+    patterns:
+      - pattern: Log.$METHOD(..., $SECRET)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: '^(v|d|i|w|e|wtf)$'
+      - metavariable-regex:
+          metavariable: $SECRET
+          regex: '(?i).*(password|passwd|token|secret|api_?key|authorization).*'
+
+  - id: kotlin.security.android.sensitive-value-on-clipboard
+    languages: [kotlin]
+    severity: INFO
+    message: >-
+      A value whose name suggests a credential or token is copied to the
+      system clipboard. Avoid the clipboard for secrets or clear it promptly.
+    metadata:
+      category: security
+      technology: [android, clipboard]
+      cwe: ["CWE-200"]
+      confidence: LOW
+    patterns:
+      - pattern: $MANAGER.setPrimaryClip(ClipData.newPlainText(..., $SECRET))
+      - metavariable-regex:
+          metavariable: $SECRET
+          regex: '(?i).*(password|passwd|token|secret|api_?key|authorization).*'
+
+  - id: kotlin.security.android.public-external-storage-write
+    languages: [kotlin]
+    severity: INFO
+    message: >-
+      Data is written to public external storage, where other apps or users
+      may access it. Keep sensitive data in app-private storage.
+    metadata:
+      category: security
+      technology: [android, storage]
+      cwe: ["CWE-200"]
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: File(Environment.getExternalStorageDirectory(), ...).writeText(...)
+      - pattern: File(Environment.getExternalStorageDirectory(), ...).writeBytes(...)
+      - pattern: File(Environment.getExternalStoragePublicDirectory(...), ...).writeText(...)
+      - pattern: File(Environment.getExternalStoragePublicDirectory(...), ...).writeBytes(...)
+  - id: kotlin.security.server.spring-csrf-disabled
+    message: Spring Security CSRF protection is disabled. Restrict this to stateless APIs and document the authentication model.
+    severity: INFO
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [spring]
+      cwe: "CWE-352: Cross-Site Request Forgery"
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: $HTTP.csrf().disable()
+      - pattern: $HTTP.csrf { it.disable() }
+      - pattern: $HTTP.csrf { $CSRF -> $CSRF.disable() }
+
+  - id: kotlin.security.server.spring-catchall-permit-all
+    message: A catch-all Spring Security authorization rule permits every request. Narrow the matcher or require authentication.
+    severity: INFO
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [spring]
+      cwe: "CWE-862: Missing Authorization"
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: $AUTH.anyRequest().permitAll()
+      - pattern: authorize(anyRequest, permitAll)
+
+  - id: kotlin.security.server.spring-ignore-all-paths
+    message: Spring Security ignores every path, bypassing its filter chain. Limit ignored paths to static assets that need no security controls.
+    severity: ERROR
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [spring]
+      cwe: "CWE-862: Missing Authorization"
+      confidence: HIGH
+    pattern-either:
+      - pattern: $WEB.ignoring().requestMatchers("/**")
+      - pattern: $WEB.ignoring().antMatchers("/**")
+
+  - id: kotlin.security.server.spring-cross-origin-wildcard
+    message: This Spring endpoint accepts requests from every origin. Set an explicit origin allowlist for non-public endpoints.
+    severity: INFO
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [spring]
+      cwe: "CWE-942: Permissive Cross-domain Policy with Untrusted Domains"
+      confidence: MEDIUM
+    pattern-regex: '(?m)^\s*@CrossOrigin\s*\(\s*(?:origins\s*=\s*\[\s*)?"\*"\s*(?:\])?\s*\)'
+
+  - id: kotlin.security.server.spring-credentialed-wildcard-cors
+    message: Credentialed CORS with a wildcard origin is unsafe and may be rejected by Spring. Use explicit trusted origins.
+    severity: WARNING
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [spring]
+      cwe: "CWE-942: Permissive Cross-domain Policy with Untrusted Domains"
+      confidence: HIGH
+    pattern-either:
+      - pattern: |
+          CorsConfiguration().apply {
+            ...
+            allowedOrigins = listOf("*")
+            ...
+            allowCredentials = true
+            ...
+          }
+      - pattern: |
+          CorsConfiguration().apply {
+            ...
+            allowCredentials = true
+            ...
+            allowedOrigins = listOf("*")
+            ...
+          }
+      - pattern: |
+          CorsConfiguration().apply {
+            ...
+            addAllowedOrigin("*")
+            ...
+            allowCredentials = true
+            ...
+          }
+      - pattern: |
+          CorsConfiguration().apply {
+            ...
+            allowCredentials = true
+            ...
+            addAllowedOrigin("*")
+            ...
+          }
+
+  - id: kotlin.security.server.ktor-cors-any-host
+    message: Ktor CORS accepts requests from any host. Add only the origins needed by this service.
+    severity: INFO
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [ktor]
+      cwe: "CWE-942: Permissive Cross-domain Policy with Untrusted Domains"
+      confidence: MEDIUM
+    patterns:
+      - pattern-inside: |
+          install(CORS) {
+            ...
+          }
+      - pattern: anyHost()
+
+  - id: kotlin.security.server.cookie-secure-disabled
+    message: This cookie is explicitly allowed over HTTP. Set its Secure flag for production sessions or credentials.
+    severity: WARNING
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [spring, ktor, servlet]
+      cwe: "CWE-614: Sensitive Cookie in HTTPS Session Without 'Secure' Attribute"
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: $COOKIE.isSecure = false
+      - pattern: $COOKIE.secure = false
+      - pattern: $COOKIE.setSecure(false)
+      - pattern: cookie(..., secure = false, ...)
+
+  - id: kotlin.security.server.cookie-http-only-disabled
+    message: This cookie is readable by client-side scripts. Enable HttpOnly for sessions and credentials.
+    severity: WARNING
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [spring, ktor, servlet]
+      cwe: "CWE-1004: Sensitive Cookie Without 'HttpOnly' Flag"
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: $COOKIE.isHttpOnly = false
+      - pattern: $COOKIE.httpOnly = false
+      - pattern: $COOKIE.setHttpOnly(false)
+      - pattern: cookie(..., httpOnly = false, ...)
+
+  - id: kotlin.security.server.request-to-jdbc-template-sql
+    message: Request-controlled text reaches a JdbcTemplate SQL argument. Use parameters or prepared statements.
+    severity: ERROR
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [spring, jdbc]
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: call.request.queryParameters[$KEY]
+      - pattern: call.parameters[$KEY]
+      - pattern: call.receiveText()
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: $JDBC.query($SQL, ...)
+          - pattern: $SQL
+      - patterns:
+          - pattern-inside: $JDBC.queryForObject($SQL, ...)
+          - pattern: $SQL
+      - patterns:
+          - pattern-inside: $JDBC.update($SQL, ...)
+          - pattern: $SQL
+      - patterns:
+          - pattern-inside: $JDBC.execute($SQL, ...)
+          - pattern: $SQL
+
+  - id: kotlin.security.server.request-to-native-query
+    message: Request-controlled text reaches a native JPA SQL query. Use bound parameters and a fixed query template.
+    severity: ERROR
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [jpa]
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: call.request.queryParameters[$KEY]
+      - pattern: call.parameters[$KEY]
+      - pattern: call.receiveText()
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: $EM.createNativeQuery($SQL, ...)
+          - pattern: $SQL
+
+  - id: kotlin.security.server.request-to-jpql-query
+    message: Request-controlled text reaches a JPQL query. Keep the query fixed and bind variable values as parameters.
+    severity: ERROR
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [jpa]
+      cwe: "CWE-943: Improper Neutralization of Special Elements in Data Query Logic"
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: call.request.queryParameters[$KEY]
+      - pattern: call.parameters[$KEY]
+      - pattern: call.receiveText()
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: $EM.createQuery($QUERY, ...)
+          - pattern: $QUERY
+
+  - id: kotlin.security.server.request-to-spel
+    message: Request-controlled text is parsed as a Spring expression. Use a fixed expression or constrain the input to data.
+    severity: ERROR
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [spring]
+      cwe: "CWE-917: Improper Neutralization of Special Elements used in an Expression Language Statement"
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: call.request.queryParameters[$KEY]
+      - pattern: call.parameters[$KEY]
+      - pattern: call.receiveText()
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: $PARSER.parseExpression($EXPR)
+          - pattern: $EXPR
+
+  - id: kotlin.security.server.request-to-file-access
+    message: Request-controlled path reaches a file read or write. Resolve it under an allowed base directory and enforce that boundary.
+    severity: ERROR
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [jvm]
+      cwe: "CWE-22: Improper Limitation of a Pathname to a Restricted Directory"
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: call.request.queryParameters[$KEY]
+      - pattern: call.parameters[$KEY]
+      - pattern: call.receiveText()
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: File($PATH).readText(...)
+          - pattern: $PATH
+      - patterns:
+          - pattern-inside: File($PATH).readBytes(...)
+          - pattern: $PATH
+      - patterns:
+          - pattern-inside: File($PATH).writeText(...)
+          - pattern: $PATH
+      - patterns:
+          - pattern-inside: File($PATH).writeBytes(...)
+          - pattern: $PATH
+      - patterns:
+          - pattern-inside: Files.readAllBytes(Paths.get($PATH, ...))
+          - pattern: $PATH
+      - patterns:
+          - pattern-inside: Files.write(Paths.get($PATH, ...), ...)
+          - pattern: $PATH
+
+  - id: kotlin.security.server.request-to-url-connection
+    message: Request-controlled URL reaches an outbound connection. Validate scheme, host, and resolved address against an allowlist.
+    severity: ERROR
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [jvm]
+      cwe: "CWE-918: Server-Side Request Forgery"
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: call.request.queryParameters[$KEY]
+      - pattern: call.parameters[$KEY]
+      - pattern: call.receiveText()
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: URL($URL).openConnection(...)
+          - pattern: $URL
+      - patterns:
+          - pattern-inside: URL($URL).openStream()
+          - pattern: $URL
+
+  - id: kotlin.security.server.request-to-okhttp-url
+    message: Request-controlled URL reaches an OkHttp request. Restrict outbound destinations to trusted schemes and hosts.
+    severity: ERROR
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [okhttp]
+      cwe: "CWE-918: Server-Side Request Forgery"
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: call.request.queryParameters[$KEY]
+      - pattern: call.parameters[$KEY]
+      - pattern: call.receiveText()
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: Request.Builder().url($URL)
+          - pattern: $URL
+      - patterns:
+          - pattern-inside: okhttp3.Request.Builder().url($URL)
+          - pattern: $URL
+
+  - id: kotlin.security.server.request-to-html-response
+    message: Request-controlled text is returned as HTML. Encode it for the HTML context or use a safe template renderer.
+    severity: ERROR
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [ktor]
+      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation"
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: call.request.queryParameters[$KEY]
+      - pattern: call.parameters[$KEY]
+      - pattern: call.receiveText()
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: call.respondText($HTML, ContentType.Text.Html)
+          - pattern: $HTML
+      - patterns:
+          - pattern-inside: call.respondText($HTML, contentType = ContentType.Text.Html)
+          - pattern: $HTML
+
+  - id: kotlin.security.server.request-to-snakeyaml-load
+    message: Untrusted YAML is loaded with SnakeYAML. Use a safe constructor and restrict allowed types.
+    severity: WARNING
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [snakeyaml]
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      confidence: HIGH
+    mode: taint
+    pattern-sources:
+      - pattern: $REQ.getParameter(...)
+      - pattern: call.request.queryParameters[$KEY]
+      - pattern: call.parameters[$KEY]
+      - pattern: call.receiveText()
+    pattern-sinks:
+      - patterns:
+          - pattern-inside: Yaml().load($DATA)
+          - pattern: $DATA
+      - patterns:
+          - pattern-inside: org.yaml.snakeyaml.Yaml().load($DATA)
+          - pattern: $DATA
+
+  - id: kotlin.security.server.jackson-unsafe-default-typing
+    message: Jackson default typing can deserialize attacker-selected classes. Use explicit subtype allowlists and safe polymorphic configuration.
+    severity: WARNING
+    languages: [kotlin]
+    metadata:
+      category: security
+      technology: [jackson]
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      confidence: HIGH
+    pattern-either:
+      - pattern: $MAPPER.enableDefaultTyping(...)
+      - pattern: $MAPPER.activateDefaultTyping(LaissezFaireSubTypeValidator.instance, ...)
+      - pattern: $MAPPER.activateDefaultTyping(com.fasterxml.jackson.databind.jsontype.impl.LaissezFaireSubTypeValidator.instance, ...)
