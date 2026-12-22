@@ -1,887 +1,4302 @@
-# Kotlin/JVM, Android, and Spring/Ktor security rules for Semgrep.
-# Usage: semgrep scan --config semgrep-kotlin-security.yml <source-dir>
+
+# Kotlin Android security review rules. Semgrep CE 1.190.0.
+# Permission API mistakes are WARNING; contextual configuration reviews are INFO.
+# semgrep scan --config android-kotlin-authz.yaml --severity WARNING --no-rewrite-rule-ids /path/to/app
+# Include INFO with a scan without the severity filter.
+# All-severity scans can also use scratch/authz/scan_android.py with this file.
+# Source identity prefilters reduce unnecessary scope matching; resource errors must remain visible.
+# Static matches do not prove exploitability. Custom OWASP MASVS mappings.
+# Standard YAML anchors reuse identical pattern fragments within this file.
 rules:
-  - id: kotlin.security.common.jdbc-sql-concatenation
-    languages: [kotlin]
-    severity: WARNING
-    message: "A JDBC Statement executes SQL built by concatenation. Bind values with PreparedStatement parameters."
-    metadata: {category: security, cwe: "CWE-89", confidence: MEDIUM}
-    patterns:
-      - pattern-either:
-          - pattern: $STMT.executeQuery($PREFIX + $VALUE)
-          - pattern: $STMT.executeUpdate($PREFIX + $VALUE)
-          - pattern: $STMT.execute($PREFIX + $VALUE)
-          - pattern: $STMT.addBatch($PREFIX + $VALUE)
-      - metavariable-regex:
-          metavariable: $PREFIX
-          regex: '(?is)^"\s*(?:select|insert|update|delete|with|merge)\b'
-
-  - id: kotlin.security.common.jdbc-sql-interpolation
-    languages: [kotlin]
-    severity: WARNING
-    message: "A JDBC Statement executes interpolated SQL. Use a parameterized PreparedStatement."
-    metadata: {category: security, cwe: "CWE-89", confidence: MEDIUM}
-    patterns:
-      - pattern-either:
-          - pattern: $STMT.executeQuery($QUERY)
-          - pattern: $STMT.executeUpdate($QUERY)
-          - pattern: $STMT.execute($QUERY)
-          - pattern: $STMT.addBatch($QUERY)
-      - metavariable-regex:
-          metavariable: $QUERY
-          regex: '(?is)^"\s*(?:select|insert|update|delete|with|merge)\b.*\$(?:\x7b[A-Za-z_]|[A-Za-z_])'
-
-  - id: kotlin.security.common.runtime-exec-untrusted-input
-    languages: [kotlin]
-    severity: ERROR
-    message: "Untrusted input reaches Runtime.exec. Use a fixed executable and pass validated arguments without a shell."
-    metadata: {category: security, cwe: "CWE-78", confidence: HIGH}
-    mode: taint
-    pattern-sources:
-      - pattern-either:
-          - pattern: readLine()
-          - pattern: $REQUEST.getParameter(...)
-          - pattern: $REQUEST.getHeader(...)
-          - pattern: $CALL.parameters[$KEY]
-          - pattern: $CALL.request.queryParameters[$KEY]
-          - pattern: $CALL.receiveText()
-    pattern-sinks:
-      - pattern-either:
-          - pattern: Runtime.getRuntime().exec($CMD)
-          - pattern: Runtime.getRuntime().exec($CMD, ...)
-
-  - id: kotlin.security.common.processbuilder-untrusted-input
-    languages: [kotlin]
-    severity: ERROR
-    message: "Untrusted input reaches ProcessBuilder. Use fixed commands and validate each argument."
-    metadata: {category: security, cwe: "CWE-78", confidence: HIGH}
-    mode: taint
-    pattern-sources:
-      - pattern-either:
-          - pattern: readLine()
-          - pattern: $REQUEST.getParameter(...)
-          - pattern: $REQUEST.getHeader(...)
-          - pattern: $CALL.parameters[$KEY]
-          - pattern: $CALL.request.queryParameters[$KEY]
-          - pattern: $CALL.receiveText()
-    pattern-sinks:
-      - pattern-either:
-          - pattern: ProcessBuilder($CMD, ...)
-          - pattern: $BUILDER.command($CMD, ...)
-
-  - id: kotlin.security.common.md5-digest
-    languages: [kotlin]
-    severity: WARNING
-    message: "MD5 is unsuitable for security-sensitive hashing. Use a modern password KDF or SHA-256 as appropriate."
-    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
-    pattern: MessageDigest.getInstance("MD5")
-
-  - id: kotlin.security.common.sha1-digest
-    languages: [kotlin]
-    severity: WARNING
-    message: "SHA-1 is unsuitable for collision-resistant security uses. Use SHA-256 or a password KDF as appropriate."
-    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
+- id: android.authz.discarded-caller-permission-result
+  languages: &id002
+  - kotlin
+  severity: WARNING
+  message: The result of this caller permission check is discarded before the next statement. checkCallingPermission and checkCallingOrSelfPermission
+    return a status. They do not throw on denial. Handle the result or enforce the caller permission before performing the
+    protected operation.
+  metadata:
+    category: security
+    subcategory: &id003
+    - audit
+    confidence: MEDIUM
+    technology: &id062
+    - android
+    - kotlin
+    cwe: &id163
+    - 'CWE-862: Missing Authorization'
+    masvs: &id004
+    - MASVS-PLATFORM-1
+    scope: A whole discarded Android Context query followed by another statement. Declared receiver type evidence is required.
+      Comments, grouping and import aliases are supported in the tested forms. Explicit consumption is excluded. Reachability
+      and the protected operation require review.
+    references:
+    - https://hacktricks.wiki/en/mobile-pentesting/android-checklist.html
+    - https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-1/
+    - https://developer.android.com/reference/android/content/Context#checkCallingPermission(java.lang.String)
+    semgrep-version: 1.190.0
+    mapping-source: Custom mapping to OWASP MASVS; not an OWASP-endorsed rule.
+    analysis-limits: Single-file Semgrep CE source analysis. No complete cross-file type resolution, manifest reachability,
+      runtime behavior or interprocedural security-policy proof.
+  patterns:
+  - &id171
     pattern-either:
-      - pattern: MessageDigest.getInstance("SHA-1")
-      - pattern: MessageDigest.getInstance("SHA1")
-
-  - id: kotlin.security.common.des-cipher
-    languages: [kotlin]
-    severity: ERROR
-    message: "DES has inadequate key strength. Use authenticated encryption such as AES-GCM."
-    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
-    patterns:
-      - pattern: Cipher.getInstance($TRANSFORMATION)
-      - metavariable-regex:
-          metavariable: $TRANSFORMATION
-          regex: '(?i)^"DES(?:/|")'
-
-  - id: kotlin.security.common.triple-des-cipher
-    languages: [kotlin]
-    severity: WARNING
-    message: "Triple DES is deprecated for new encryption. Use authenticated encryption such as AES-GCM."
-    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
-    patterns:
-      - pattern: Cipher.getInstance($TRANSFORMATION)
-      - metavariable-regex:
-          metavariable: $TRANSFORMATION
-          regex: '(?i)^"(?:DESede|TripleDES)(?:/|")'
-
-  - id: kotlin.security.common.rc4-cipher
-    languages: [kotlin]
-    severity: ERROR
-    message: "RC4 is insecure. Use authenticated encryption such as AES-GCM."
-    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
-    patterns:
-      - pattern: Cipher.getInstance($TRANSFORMATION)
-      - metavariable-regex:
-          metavariable: $TRANSFORMATION
-          regex: '(?i)^"(?:RC4|ARCFOUR)(?:/|")'
-
-  - id: kotlin.security.common.aes-ecb-cipher
-    languages: [kotlin]
-    severity: WARNING
-    message: "AES-ECB reveals repeated plaintext patterns. Use an authenticated mode such as AES-GCM."
-    metadata: {category: security, cwe: "CWE-327", confidence: HIGH}
-    patterns:
-      - pattern: Cipher.getInstance($TRANSFORMATION)
-      - metavariable-regex:
-          metavariable: $TRANSFORMATION
-          regex: '(?i)^"AES/ECB(?:/|")'
-
-  - id: kotlin.security.common.constant-iv
-    languages: [kotlin]
-    severity: WARNING
-    message: "This IV is fixed in source code. Generate a fresh IV or nonce for each encryption operation."
-    metadata: {category: security, cwe: "CWE-329", confidence: HIGH}
+    - pattern-regex: (?s)\A.*\bcheckCallingPermission\b.*\z
+    - pattern-regex: (?s)\A.*\bcheckCallingOrSelfPermission\b.*\z
+  - &id172
+    pattern: |-
+      $STATEMENT
+      $NEXT
+  - metavariable-regex:
+      metavariable: $STATEMENT
+      regex: |-
+        (?xs)\A(?&WS)(?&QR)(?&WS);?(?&WS)\z(?(DEFINE)
+        (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+        (?<LC>//[^\r\n]*(?:\r?\n|\z))
+        (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+        (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+        (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+        (?<WS>(?:\s|(?&BC)|(?&LC))*)
+        (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+        (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+        (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+        (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+        (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+        (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+        (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+        (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+        (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+        )
+  - pattern-either:
+    - pattern: $CONTEXT.checkCallingPermission($PERMISSION)
+    - pattern: $CONTEXT.checkCallingOrSelfPermission($PERMISSION)
+  - &id006
     pattern-either:
-      - pattern: IvParameterSpec("$IV".toByteArray())
-      - pattern: IvParameterSpec("$IV".toByteArray($CHARSET))
-
-  - id: kotlin.security.common.hardcoded-secretkeyspec-key
-    languages: [kotlin]
-    severity: ERROR
-    message: "A hardcoded encryption key is embedded in source. Load key material from a managed secret store."
-    metadata: {category: security, cwe: "CWE-321", confidence: HIGH}
-    pattern-either:
-      - pattern: SecretKeySpec("$KEY".toByteArray(), $ALGORITHM)
-      - pattern: SecretKeySpec("$KEY".toByteArray($CHARSET), $ALGORITHM)
-
-  - id: kotlin.security.common.hardcoded-pbe-password
-    languages: [kotlin]
-    severity: ERROR
-    message: "A hardcoded password is used to derive an encryption key. Source it from a protected secret store."
-    metadata: {category: security, cwe: "CWE-259", confidence: HIGH}
-    pattern-either:
-      - pattern: PBEKeySpec("$PASSWORD".toCharArray(), ...)
-      - pattern: PBEKeySpec("$PASSWORD".toCharArray())
-
-  - id: kotlin.security.common.predictable-random-key
-    languages: [kotlin]
-    severity: WARNING
-    message: "A cryptographic key is generated with Kotlin Random. Use SecureRandom or KeyGenerator."
-    metadata: {category: security, cwe: "CWE-338", confidence: HIGH}
-    pattern-either:
-      - pattern: SecretKeySpec(Random.nextBytes($SIZE), $ALGORITHM)
-      - pattern: SecretKeySpec(Random.Default.nextBytes($SIZE), $ALGORITHM)
-      - pattern: SecretKeySpec(kotlin.random.Random.nextBytes($SIZE), $ALGORITHM)
-
-  - id: kotlin.security.common.trust-all-certificates
-    languages: [kotlin]
-    severity: ERROR
-    message: "The TLS trust manager accepts server certificates without validation. Delegate to the platform trust manager."
-    metadata: {category: security, cwe: "CWE-295", confidence: HIGH}
-    pattern-either:
-      - pattern: |
-          override fun checkServerTrusted($CHAIN: Array<X509Certificate>, $AUTH_TYPE: String) {}
-      - pattern: |
-          override fun checkServerTrusted($CHAIN: Array<out X509Certificate>?, $AUTH_TYPE: String?) {}
-
-  - id: kotlin.security.common.accept-all-hostnames
-    languages: [kotlin]
-    severity: ERROR
-    message: "Hostname verification always succeeds. Verify the certificate against the requested hostname."
-    metadata: {category: security, cwe: "CWE-297", confidence: HIGH}
-    pattern-either:
-      - pattern: 'HostnameVerifier { $HOST, $SESSION -> true }'
-      - pattern: |
-          override fun verify($HOST: String, $SESSION: SSLSession): Boolean = true
-      - pattern: |
-          override fun verify($HOST: String, $SESSION: SSLSession): Boolean { return true }
-
-  - id: kotlin.security.common.request-object-deserialization
-    languages: [kotlin]
-    severity: ERROR
-    message: "Java objects are deserialized directly from a request stream. Use a safe structured format and validate the data."
-    metadata: {category: security, cwe: "CWE-502", confidence: HIGH}
-    pattern-either:
-      - pattern: ObjectInputStream($REQUEST.inputStream).readObject()
-      - pattern: ObjectInputStream($REQUEST.getInputStream()).readObject()
-      - pattern: |
-          val $INPUT = ObjectInputStream($REQUEST.inputStream)
-          ...
-          $INPUT.readObject()
-      - pattern: |
-          val $INPUT = ObjectInputStream($REQUEST.getInputStream())
-          ...
-          $INPUT.readObject()
-
-  - id: kotlin.security.common.xxe-documentbuilder
-    languages: [kotlin]
-    severity: ERROR
-    message: "DocumentBuilderFactory explicitly enables external XML entities or DTDs. Disable external resolution."
-    metadata: {category: security, cwe: "CWE-611", confidence: HIGH}
-    patterns:
-      - pattern-inside: "val $FACTORY = DocumentBuilderFactory.newInstance()\n..."
-      - pattern-either:
-          - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-general-entities", true)
-          - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-parameter-entities", true)
-          - pattern: $FACTORY.setFeature("http://apache.org/xml/features/disallow-doctype-decl", false)
-
-  - id: kotlin.security.common.xxe-saxparser
-    languages: [kotlin]
-    severity: ERROR
-    message: "SAXParserFactory explicitly enables external XML entities or DTDs. Disable external resolution."
-    metadata: {category: security, cwe: "CWE-611", confidence: HIGH}
-    patterns:
-      - pattern-inside: |
-          val $FACTORY = SAXParserFactory.newInstance()
-          ...
-      - pattern-either:
-          - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-general-entities", true)
-          - pattern: $FACTORY.setFeature("http://xml.org/sax/features/external-parameter-entities", true)
-          - pattern: $FACTORY.setFeature("http://apache.org/xml/features/disallow-doctype-decl", false)
-
-  - id: kotlin.security.common.xxe-xmlinputfactory
-    languages: [kotlin]
-    severity: ERROR
-    message: "XMLInputFactory is configured to resolve external XML entities. Disable external entity support."
-    metadata: {category: security, cwe: "CWE-611", confidence: HIGH}
-    patterns:
-      - pattern-either:
-          - pattern-inside: "val $FACTORY = XMLInputFactory.newFactory()\n..."
-          - pattern-inside: "val $FACTORY = XMLInputFactory.newInstance()\n..."
-      - pattern-either:
-          - pattern: $FACTORY.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, true)
-          - pattern: $FACTORY.setProperty("javax.xml.stream.isSupportingExternalEntities", true)
-  - id: kotlin.security.android.webview-javascript-intent-content
-    languages: [kotlin]
-    severity: INFO
-    message: >-
-      This WebView enables JavaScript and loads a URL or page taken from an Intent.
-      Validate an allowlisted origin or render trusted content before enabling JavaScript.
-    metadata:
-      category: security
-      technology: [android, webview]
-      cwe: ["CWE-79"]
-      confidence: MEDIUM
-    pattern-either:
-      - pattern: |
-          $WEBVIEW.settings.javaScriptEnabled = true
-          ...
-          $WEBVIEW.loadUrl($INTENT.getStringExtra(...))
-      - pattern: |
-          $WEBVIEW.settings.javaScriptEnabled = true
-          ...
-          $WEBVIEW.loadData($INTENT.getStringExtra(...), ...)
-      - pattern: |
-          $WEBVIEW.settings.setJavaScriptEnabled(true)
-          ...
-          $WEBVIEW.loadUrl($INTENT.getStringExtra(...))
-
-  - id: kotlin.security.android.webview-file-access-enabled
-    languages: [kotlin]
-    severity: WARNING
-    message: >-
-      WebView file access is enabled. Disable it unless local files are required,
-      and do not load content from untrusted origins.
-    metadata:
-      category: security
-      technology: [android, webview]
-      cwe: ["CWE-552"]
-      confidence: HIGH
-    pattern-either:
-      - pattern: $WEBVIEW.settings.allowFileAccess = true
-      - pattern: $WEBVIEW.settings.setAllowFileAccess(true)
-
-  - id: kotlin.security.android.webview-universal-file-url-access
-    languages: [kotlin]
-    severity: ERROR
-    message: >-
-      Allowing file URLs to access any origin exposes local WebView data.
-      Keep allowUniversalAccessFromFileURLs disabled.
-    metadata:
-      category: security
-      technology: [android, webview]
-      cwe: ["CWE-552"]
-      confidence: HIGH
-    pattern-either:
-      - pattern: $WEBVIEW.settings.allowUniversalAccessFromFileURLs = true
-      - pattern: $WEBVIEW.settings.setAllowUniversalAccessFromFileURLs(true)
-
-  - id: kotlin.security.android.webview-file-url-access
-    languages: [kotlin]
-    severity: WARNING
-    message: >-
-      File URLs are allowed to access other file URLs in this WebView.
-      Disable this setting unless the app requires it and all loaded content is trusted.
-    metadata:
-      category: security
-      technology: [android, webview]
-      cwe: ["CWE-552"]
-      confidence: HIGH
-    pattern-either:
-      - pattern: $WEBVIEW.settings.allowFileAccessFromFileURLs = true
-      - pattern: $WEBVIEW.settings.setAllowFileAccessFromFileURLs(true)
-
-  - id: kotlin.security.android.webview-mixed-content-always-allow
-    languages: [kotlin]
-    severity: WARNING
-    message: >-
-      This WebView allows HTTP subresources on HTTPS pages. Use
-      MIXED_CONTENT_NEVER_ALLOW so network content stays protected by TLS.
-    metadata:
-      category: security
-      technology: [android, webview]
-      cwe: ["CWE-319"]
-      confidence: HIGH
-    pattern-either:
-      - pattern: $WEBVIEW.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-      - pattern: $WEBVIEW.settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW)
-
-  - id: kotlin.security.android.webview-debugging-enabled
-    languages: [kotlin]
-    severity: INFO
-    message: >-
-      WebView debugging is enabled. Gate this call behind a debug-only build
-      condition so it cannot be active in production.
-    metadata:
-      category: security
-      technology: [android, webview]
-      cwe: ["CWE-489"]
-      confidence: HIGH
-    pattern: WebView.setWebContentsDebuggingEnabled(true)
-
-  - id: kotlin.security.android.webview-ssl-error-proceed
-    languages: [kotlin]
-    severity: ERROR
-    message: >-
-      This WebView continues after a TLS certificate error. Cancel the load
-      and show an error instead of calling proceed().
-    metadata:
-      category: security
-      technology: [android, webview]
-      cwe: ["CWE-295"]
-      confidence: HIGH
-    patterns:
-      - pattern-either:
-          - pattern: $HANDLER.proceed()
-          - pattern: $HANDLER?.proceed()
-      - pattern-inside: |
-          fun onReceivedSslError(...) {
-            ...
+    - patterns:
+      - &id001
+        patterns:
+        - pattern-either:
+          - pattern-inside: 'fun $DECLARATION(..., $CONTEXT: $DECLARED_TYPE, ...) { ... }'
+          - pattern-inside: 'fun $DECLARATION(..., $CONTEXT: $DECLARED_TYPE, ...) = $BODY'
+          - pattern-inside: |-
+              class $DECLARATION(..., val $CONTEXT: $DECLARED_TYPE, ...) {
+                  ...
+              }
+          - pattern-inside: |-
+              class $DECLARATION(..., var $CONTEXT: $DECLARED_TYPE, ...) {
+                  ...
+              }
+          - pattern-inside: |-
+              class $DECLARATION(...) {
+                  ...
+                  val $CONTEXT: $DECLARED_TYPE = $INITIAL
+                  ...
+              }
+          - pattern-inside: |-
+              class $DECLARATION(...) {
+                  ...
+                  var $CONTEXT: $DECLARED_TYPE = $INITIAL
+                  ...
+              }
+          - pattern-inside: |-
+              val $CONTEXT: $DECLARED_TYPE = $INITIAL
+              ...
+          - pattern-inside: |-
+              var $CONTEXT: $DECLARED_TYPE = $INITIAL
+              ...
+        - &id005
+          metavariable-type:
+            metavariable: $CONTEXT
+            type: android.content.Context
+      - &id096
+        metavariable-regex:
+          metavariable: $DECLARED_TYPE
+          regex: |-
+            (?xs)\A(?&WS)(?!(?:android)\b)(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+    - patterns:
+      - *id001
+      - &id098
+        metavariable-regex:
+          metavariable: $DECLARED_TYPE
+          regex: |-
+            (?xs)\A(?&WS)android\b(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - &id028
+        pattern-not-inside: |-
+          $...BEFORE
+          class android(...) {
+              ...
           }
-
-  - id: kotlin.security.android.webview-javascript-interface
-    languages: [kotlin]
-    severity: INFO
-    message: >-
-      A JavaScript interface is exposed to WebView content. Load only trusted
-      origins, minimize exposed methods, and avoid exposing sensitive actions.
-    metadata:
-      category: security
-      technology: [android, webview]
-      cwe: ["CWE-749"]
-      confidence: MEDIUM
-    pattern: $WEBVIEW.addJavascriptInterface($OBJECT, $NAME)
-
-  - id: kotlin.security.android.webview-cleartext-url
-    languages: [kotlin]
-    severity: WARNING
-    message: >-
-      This WebView loads a literal HTTP URL. Use HTTPS and reject cleartext
-      redirects for sensitive content.
-    metadata:
-      category: security
-      technology: [android, webview]
-      cwe: ["CWE-319"]
-      confidence: HIGH
-    patterns:
-      - pattern: '$WEBVIEW.loadUrl("$URL")'
+          $...AFTER
+      - &id029
+        pattern-not-inside: |-
+          $...BEFORE
+          object android {
+              ...
+          }
+          $...AFTER
+      - &id030
+        pattern-not-inside: |-
+          $...BEFORE
+          object android { ... }
+          $...AFTER
+      - &id031
+        pattern-not-inside: |-
+          $...BEFORE
+          interface android {
+              ...
+          }
+          $...AFTER
+      - &id099
+        pattern-not-inside: |-
+          $...BEFORE
+          typealias android = $SHADOW_TARGET
+          $...AFTER
+      - &id100
+        pattern-not-inside: |-
+          $...BEFORE
+          fun android(...) = $SHADOW_BODY
+          $...AFTER
+      - &id032
+        pattern-not-inside: |-
+          $...BEFORE
+          fun android(...) {
+              ...
+          }
+          $...AFTER
+      - &id101
+        pattern-not-inside: |-
+          $...BEFORE
+          val android = $SHADOW_VALUE
+          $...AFTER
+      - &id102
+        pattern-not-inside: |-
+          $...BEFORE
+          var android = $SHADOW_VALUE
+          $...AFTER
+      - &id103
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., android: $FACTORY_TYPE, ...) { ... }'
+      - &id104
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., android: $FACTORY_TYPE, ...) = $BODY'
+      - &id105
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., val android: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - &id106
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., var android: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - &id107
+        pattern-not-inside: |-
+          class $NAMESPACE_SCOPE(...) {
+              ...
+              object android {
+                  ...
+              }
+              ...
+          }
+      - &id108
+        pattern-not-inside: |-
+          class $NAMESPACE_SCOPE(...) {
+              ...
+              object android { ... }
+              ...
+          }
+      - &id109
+        pattern-not-inside: |-
+          class $NAMESPACE_SCOPE(...) {
+              ...
+              class android(...) {
+                  ...
+              }
+              ...
+          }
+      - &id110
+        pattern-not-inside: |-
+          object $NAMESPACE_SCOPE {
+              ...
+              object android {
+                  ...
+              }
+              ...
+          }
+      - &id111
+        pattern-not-inside: |-
+          object $NAMESPACE_SCOPE {
+              ...
+              object android { ... }
+              ...
+          }
+      - &id112
+        pattern-not-inside: |-
+          object $NAMESPACE_SCOPE {
+              ...
+              class android(...) {
+                  ...
+              }
+              ...
+          }
+      - &id113
+        pattern-not-inside: 'fun $NAMESPACE_FUNCTION(..., android: $NAMESPACE_TYPE, ...) = $BODY'
+  - &id007
+    pattern-not-inside: |-
+      $...BEFORE
+      class $DECLARED_TYPE(...) {
+          ...
+      }
+      $...AFTER
+  - &id008
+    pattern-not-inside: |-
+      $...BEFORE
+      object $DECLARED_TYPE {
+          ...
+      }
+      $...AFTER
+  - &id009
+    pattern-not-inside: |-
+      $...BEFORE
+      object $DECLARED_TYPE { ... }
+      $...AFTER
+  - &id010
+    pattern-not-inside: |-
+      $...BEFORE
+      interface $DECLARED_TYPE {
+          ...
+      }
+      $...AFTER
+  - &id011
+    pattern-not-inside: |-
+      $...BEFORE
+      typealias $DECLARED_TYPE = $SHADOW_TARGET
+      $...AFTER
+  - &id173
+    focus-metavariable: $STATEMENT
+- id: android.authz.caller-check-after-clear-identity
+  languages: *id002
+  severity: INFO
+  message: enforceCallingOrSelfPermission runs immediately after clearCallingIdentity. The calling identity has become the
+    app's own identity, so this check cannot establish the original Binder caller's permission. Authorize the caller before
+    clearing identity, then restore identity in finally.
+  metadata:
+    category: security
+    subcategory: *id003
+    confidence: HIGH
+    technology:
+    - android
+    - kotlin
+    - binder
+    cwe: &id063
+    - 'CWE-863: Incorrect Authorization'
+    masvs: *id004
+    scope: Consecutive identity clearing and caller-or-self enforcement on an Android Context. A directly preceding caller
+      enforcement for the same permission expression is excluded. Earlier or indirect authorization needs review.
+    references:
+    - https://hacktricks.wiki/en/mobile-pentesting/android-checklist.html
+    - https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-1/
+    - https://developer.android.com/reference/android/os/Binder#clearCallingIdentity()
+    - https://developer.android.com/reference/android/content/Context#enforceCallingOrSelfPermission(java.lang.String,java.lang.String)
+    semgrep-version: 1.190.0
+    mapping-source: Custom mapping to OWASP MASVS; not an OWASP-endorsed rule.
+    analysis-limits: Single-file Semgrep CE source analysis. No complete cross-file type resolution, manifest reachability,
+      runtime behavior or interprocedural security-policy proof.
+  patterns:
+  - pattern-either:
+    - &id269
+      pattern-regex: (?s)\A.*\benforceCallingOrSelfPermission\b.*\z
+  - pattern-either:
+    - pattern-regex: (?s)\A.*\bclearCallingIdentity\b.*\z
+  - pattern-either:
+    - pattern: |
+        val $TOKEN = android.os.Binder.clearCallingIdentity()
+        $CONTEXT.enforceCallingOrSelfPermission($PERMISSION, $MESSAGE)
+    - pattern: |
+        val $TOKEN = android.os.Binder.clearCallingIdentity()
+        try {
+            $CONTEXT.enforceCallingOrSelfPermission($PERMISSION, $MESSAGE)
+            ...
+        } finally { ... }
+  - *id005
+  - pattern-not-inside: |
+      $CONTEXT.enforceCallingPermission($PERMISSION, ...)
+      val $TOKEN = android.os.Binder.clearCallingIdentity()
+      ...
+  - pattern-not-inside: |
+      $CONTEXT.enforceCallingOrSelfPermission($PERMISSION, ...)
+      val $TOKEN = android.os.Binder.clearCallingIdentity()
+      ...
+  - focus-metavariable: $PERMISSION
+  - *id006
+  - *id007
+  - *id008
+  - *id009
+  - *id010
+  - *id011
+  - pattern-either:
+    - patterns:
+      - pattern-either:
+        - patterns:
+          - &id012
+            pattern: |
+              val $TOKEN = $API.clearCallingIdentity()
+              $CONTEXT.enforceCallingOrSelfPermission($PERMISSION, $MESSAGE)
+          - &id033
+            pattern-inside: |-
+              import android.os.$API_IMPORTED
+              ...
+          - &id034
+            metavariable-regex:
+              metavariable: $API_IMPORTED
+              regex: ^Binder$
+          - &id013
+            metavariable-comparison:
+              comparison: str($API) == str($API_IMPORTED)
+          - &id014
+            pattern-not-inside: |-
+              $...BEFORE
+              class $API_IMPORTED(...) {
+                  ...
+              }
+              $...AFTER
+          - &id015
+            pattern-not-inside: |-
+              $...BEFORE
+              object $API_IMPORTED {
+                  ...
+              }
+              $...AFTER
+          - &id016
+            pattern-not-inside: |-
+              $...BEFORE
+              object $API_IMPORTED { ... }
+              $...AFTER
+          - &id017
+            pattern-not-inside: |-
+              $...BEFORE
+              interface $API_IMPORTED {
+                  ...
+              }
+              $...AFTER
+          - &id018
+            pattern-not-inside: |-
+              $...BEFORE
+              typealias $API_IMPORTED = $TARGET
+              $...AFTER
+          - &id019
+            pattern-not-inside: |-
+              $...BEFORE
+              val $API_IMPORTED = $VALUE
+              $...AFTER
+          - &id020
+            pattern-not-inside: |-
+              $...BEFORE
+              var $API_IMPORTED = $VALUE
+              $...AFTER
+          - &id021
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $API_IMPORTED(...) = $BODY
+              $...AFTER
+          - &id022
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $API_IMPORTED(...) {
+                  ...
+              }
+              $...AFTER
+          - &id023
+            pattern-not-inside: 'fun $FUNCTION(..., $API_IMPORTED: $TYPE, ...) { ... }'
+          - &id024
+            pattern-not-inside: 'fun $FUNCTION(..., $API_IMPORTED: $TYPE, ...) = $BODY'
+          - &id025
+            pattern-not-inside: |-
+              class $CLASS(..., val $API_IMPORTED: $TYPE, ...) {
+                  ...
+              }
+          - &id026
+            pattern-not-inside: |-
+              class $CLASS(..., var $API_IMPORTED: $TYPE, ...) {
+                  ...
+              }
+        - patterns:
+          - *id012
+          - &id036
+            pattern-inside: |-
+              import android.os.Binder as $API_IMPORTED
+              ...
+          - *id013
+          - *id014
+          - *id015
+          - *id016
+          - *id017
+          - *id018
+          - *id019
+          - *id020
+          - *id021
+          - *id022
+          - *id023
+          - *id024
+          - *id025
+          - *id026
+        - patterns:
+          - *id012
+          - &id037
+            pattern-inside: |-
+              import android.os.Binder.$API_DIRECT_METHOD
+              ...
+          - &id027
+            metavariable-regex:
+              metavariable: $API_DIRECT_METHOD
+              regex: ^(?:clearCallingIdentity)$
+          - &id038
+            metavariable-comparison:
+              comparison: str($API) == str($API_DIRECT_METHOD)
+          - &id039
+            pattern-not-inside: |-
+              $...BEFORE
+              class $API_DIRECT_METHOD(...) {
+                  ...
+              }
+              $...AFTER
+          - &id040
+            pattern-not-inside: |-
+              $...BEFORE
+              object $API_DIRECT_METHOD {
+                  ...
+              }
+              $...AFTER
+          - &id041
+            pattern-not-inside: |-
+              $...BEFORE
+              object $API_DIRECT_METHOD { ... }
+              $...AFTER
+          - &id042
+            pattern-not-inside: |-
+              $...BEFORE
+              interface $API_DIRECT_METHOD {
+                  ...
+              }
+              $...AFTER
+          - &id043
+            pattern-not-inside: |-
+              $...BEFORE
+              typealias $API_DIRECT_METHOD = $TARGET
+              $...AFTER
+          - &id044
+            pattern-not-inside: |-
+              $...BEFORE
+              val $API_DIRECT_METHOD = $VALUE
+              $...AFTER
+          - &id045
+            pattern-not-inside: |-
+              $...BEFORE
+              var $API_DIRECT_METHOD = $VALUE
+              $...AFTER
+          - &id046
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $API_DIRECT_METHOD(...) = $BODY
+              $...AFTER
+          - &id047
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $API_DIRECT_METHOD(...) {
+                  ...
+              }
+              $...AFTER
+          - &id048
+            pattern-not-inside: 'fun $FUNCTION(..., $API_DIRECT_METHOD: $TYPE, ...) { ... }'
+          - &id049
+            pattern-not-inside: 'fun $FUNCTION(..., $API_DIRECT_METHOD: $TYPE, ...) = $BODY'
+          - &id050
+            pattern-not-inside: |-
+              class $CLASS(..., val $API_DIRECT_METHOD: $TYPE, ...) {
+                  ...
+              }
+          - &id051
+            pattern-not-inside: |-
+              class $CLASS(..., var $API_DIRECT_METHOD: $TYPE, ...) {
+                  ...
+              }
+        - patterns:
+          - *id012
+          - &id052
+            pattern-inside: |-
+              import android.os.Binder.$API_DIRECT_METHOD as $API_IMPORTED
+              ...
+          - *id027
+          - *id013
+          - *id014
+          - *id015
+          - *id016
+          - *id017
+          - *id018
+          - *id019
+          - *id020
+          - *id021
+          - *id022
+          - *id023
+          - *id024
+          - *id025
+          - *id026
+        - patterns:
+          - *id012
+          - &id053
+            metavariable-comparison:
+              comparison: str($API) == "android.os.Binder"
+          - *id028
+          - *id029
+          - *id030
+          - *id031
+          - &id054
+            pattern-not-inside: |-
+              $...BEFORE
+              typealias android = $TARGET
+              $...AFTER
+          - &id055
+            pattern-not-inside: |-
+              $...BEFORE
+              val android = $VALUE
+              $...AFTER
+          - &id056
+            pattern-not-inside: |-
+              $...BEFORE
+              var android = $VALUE
+              $...AFTER
+          - &id057
+            pattern-not-inside: |-
+              $...BEFORE
+              fun android(...) = $BODY
+              $...AFTER
+          - *id032
+          - &id058
+            pattern-not-inside: 'fun $FUNCTION(..., android: $TYPE, ...) { ... }'
+          - &id059
+            pattern-not-inside: 'fun $FUNCTION(..., android: $TYPE, ...) = $BODY'
+          - &id060
+            pattern-not-inside: |-
+              class $CLASS(..., val android: $TYPE, ...) {
+                  ...
+              }
+          - &id061
+            pattern-not-inside: |-
+              class $CLASS(..., var android: $TYPE, ...) {
+                  ...
+              }
+    - patterns:
+      - pattern-either:
+        - patterns:
+          - &id035
+            pattern: |
+              val $TOKEN = $API.clearCallingIdentity()
+              try {
+                  $CONTEXT.enforceCallingOrSelfPermission($PERMISSION, $MESSAGE)
+                  ...
+              } finally { ... }
+          - *id033
+          - *id034
+          - *id013
+          - *id014
+          - *id015
+          - *id016
+          - *id017
+          - *id018
+          - *id019
+          - *id020
+          - *id021
+          - *id022
+          - *id023
+          - *id024
+          - *id025
+          - *id026
+        - patterns:
+          - *id035
+          - *id036
+          - *id013
+          - *id014
+          - *id015
+          - *id016
+          - *id017
+          - *id018
+          - *id019
+          - *id020
+          - *id021
+          - *id022
+          - *id023
+          - *id024
+          - *id025
+          - *id026
+        - patterns:
+          - *id035
+          - *id037
+          - *id027
+          - *id038
+          - *id039
+          - *id040
+          - *id041
+          - *id042
+          - *id043
+          - *id044
+          - *id045
+          - *id046
+          - *id047
+          - *id048
+          - *id049
+          - *id050
+          - *id051
+        - patterns:
+          - *id035
+          - *id052
+          - *id027
+          - *id013
+          - *id014
+          - *id015
+          - *id016
+          - *id017
+          - *id018
+          - *id019
+          - *id020
+          - *id021
+          - *id022
+          - *id023
+          - *id024
+          - *id025
+          - *id026
+        - patterns:
+          - *id035
+          - *id053
+          - *id028
+          - *id029
+          - *id030
+          - *id031
+          - *id054
+          - *id055
+          - *id056
+          - *id057
+          - *id032
+          - *id058
+          - *id059
+          - *id060
+          - *id061
+- id: android.authz.mutable-implicit-pending-intent-opt-out
+  languages: *id002
+  severity: INFO
+  message: This PendingIntent factory combines FLAG_MUTABLE with FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT. It opts out of the Android
+    14 restriction on mutable implicit pending intents. Prefer FLAG_IMMUTABLE or constrain the intent to the intended component.
+    Review the delegated capability.
+  metadata:
+    category: security
+    subcategory: *id003
+    confidence: HIGH
+    technology: *id062
+    cwe: *id063
+    masvs: *id004
+    scope: The factory fourth argument is a pure inline OR expression containing MUTABLE and ALLOW_UNSAFE_IMPLICIT_INTENT,
+      optionally grouped or combined with more flags. This identifies an opt-out. Symbolic mask variables are outside demonstrated
+      coverage. Explicit destinations or other policy can affect security impact.
+    references:
+    - https://hacktricks.wiki/en/mobile-pentesting/android-checklist.html
+    - https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-1/
+    - https://developer.android.com/reference/android/app/PendingIntent#FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT
+    semgrep-version: 1.190.0
+    mapping-source: Custom mapping to OWASP MASVS; not an OWASP-endorsed rule.
+    analysis-limits: Single-file Semgrep CE source analysis. No complete cross-file type resolution, manifest reachability,
+      runtime behavior or interprocedural security-policy proof.
+  patterns:
+  - pattern-either:
+    - pattern-regex: (?s)\A.*\bFLAG_ALLOW_UNSAFE_IMPLICIT_INTENT\b.*\z
+  - pattern: android.app.PendingIntent.$FACTORY($CONTEXT, $CODE, $INTENT, $FLAGS, ...)
+  - metavariable-regex:
+      metavariable: $FACTORY
+      regex: ^(?:getActivity|getActivities|getBroadcast|getService|getForegroundService)$
+  - metavariable-regex:
+      metavariable: $FLAGS
+      regex: |-
+        (?xs)\A(?&WS)(?:\((?&WS))*(?&QN)(?:(?&WS)\))*(?:(?&WS)or(?&WS)(?:\((?&WS))*(?&QN)(?:(?&WS)\))*)*(?&WS)\z(?(DEFINE)
+        (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+        (?<LC>//[^\r\n]*(?:\r?\n|\z))
+        (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+        (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+        (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+        (?<WS>(?:\s|(?&BC)|(?&LC))*)
+        (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+        (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+        (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+        (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+        (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+        (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+        (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+        (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+        (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+        )
+  - metavariable-pattern:
+      metavariable: $FLAGS
+      pattern: android.app.PendingIntent.FLAG_MUTABLE
+  - metavariable-pattern:
+      metavariable: $FLAGS
+      pattern: android.app.PendingIntent.FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT
+  - pattern-either:
+    - patterns:
+      - &id064
+        pattern: $API.$FACTORY($CONTEXT, $CODE, $INTENT, $FLAGS, ...)
+      - pattern-inside: |-
+          import android.app.$API_IMPORTED
+          ...
       - metavariable-regex:
-          metavariable: $URL
-          regex: '^http://'
-
-  - id: kotlin.security.android.pending-intent-zero-flags
-    languages: [kotlin]
-    severity: WARNING
-    message: >-
-      This PendingIntent uses zero flags. Choose FLAG_IMMUTABLE unless the
-      receiver must modify the intent, and specify mutability explicitly.
-    metadata:
-      category: security
-      technology: [android, pendingintent]
-      cwe: ["CWE-926"]
-      confidence: HIGH
-    pattern-either:
-      - pattern: PendingIntent.getActivity(..., 0)
-      - pattern: PendingIntent.getBroadcast(..., 0)
-      - pattern: PendingIntent.getService(..., 0)
-      - pattern: PendingIntent.getForegroundService(..., 0)
-
-  - id: kotlin.security.android.pending-intent-mutable-implicit
-    languages: [kotlin]
-    severity: ERROR
-    message: >-
-      A mutable PendingIntent wraps an implicit Intent. Set an explicit
-      component or make the PendingIntent immutable to prevent redirection.
-    metadata:
-      category: security
-      technology: [android, pendingintent]
-      cwe: ["CWE-926"]
-      confidence: HIGH
-    pattern-either:
-      - pattern: PendingIntent.getActivity(..., Intent($ACTION), PendingIntent.FLAG_MUTABLE)
-      - pattern: PendingIntent.getBroadcast(..., Intent($ACTION), PendingIntent.FLAG_MUTABLE)
-      - pattern: PendingIntent.getService(..., Intent($ACTION), PendingIntent.FLAG_MUTABLE)
-
-  - id: kotlin.security.android.world-readable-file
-    languages: [kotlin]
-    severity: ERROR
-    message: >-
-      A world-readable file or preference store can expose app data to other
-      apps. Use MODE_PRIVATE and restrict access to the app.
-    metadata:
-      category: security
-      technology: [android, storage]
-      cwe: ["CWE-732"]
-      confidence: HIGH
-    pattern-either:
-      - pattern: $CONTEXT.openFileOutput(..., Context.MODE_WORLD_READABLE)
-      - pattern: $CONTEXT.getSharedPreferences(..., Context.MODE_WORLD_READABLE)
-      - pattern: openFileOutput(..., Context.MODE_WORLD_READABLE)
-      - pattern: getSharedPreferences(..., Context.MODE_WORLD_READABLE)
-      - pattern: $CONTEXT.openFileOutput(..., MODE_WORLD_READABLE)
-      - pattern: $CONTEXT.getSharedPreferences(..., MODE_WORLD_READABLE)
-
-  - id: kotlin.security.android.world-writable-file
-    languages: [kotlin]
-    severity: ERROR
-    message: >-
-      A world-writable file or preference store can be modified by other
-      apps. Use MODE_PRIVATE and restrict access to the app.
-    metadata:
-      category: security
-      technology: [android, storage]
-      cwe: ["CWE-732"]
-      confidence: HIGH
-    pattern-either:
-      - pattern: $CONTEXT.openFileOutput(..., Context.MODE_WORLD_WRITEABLE)
-      - pattern: $CONTEXT.getSharedPreferences(..., Context.MODE_WORLD_WRITEABLE)
-      - pattern: openFileOutput(..., Context.MODE_WORLD_WRITEABLE)
-      - pattern: getSharedPreferences(..., Context.MODE_WORLD_WRITEABLE)
-      - pattern: $CONTEXT.openFileOutput(..., MODE_WORLD_WRITEABLE)
-      - pattern: $CONTEXT.getSharedPreferences(..., MODE_WORLD_WRITEABLE)
-
-  - id: kotlin.security.android.sensitive-value-in-log
-    languages: [kotlin]
-    severity: INFO
-    message: >-
-      A value whose name suggests a credential or token is written to Android
-      logs. Remove sensitive values from diagnostic output.
-    metadata:
-      category: security
-      technology: [android, logging]
-      cwe: ["CWE-532"]
-      confidence: LOW
-    patterns:
-      - pattern: Log.$METHOD(..., $SECRET)
+          metavariable: $API_IMPORTED
+          regex: ^PendingIntent$
+      - *id013
+      - *id014
+      - *id015
+      - *id016
+      - *id017
+      - *id018
+      - *id019
+      - *id020
+      - *id021
+      - *id022
+      - *id023
+      - *id024
+      - *id025
+      - *id026
+    - patterns:
+      - *id064
+      - pattern-inside: |-
+          import android.app.PendingIntent as $API_IMPORTED
+          ...
+      - *id013
+      - *id014
+      - *id015
+      - *id016
+      - *id017
+      - *id018
+      - *id019
+      - *id020
+      - *id021
+      - *id022
+      - *id023
+      - *id024
+      - *id025
+      - *id026
+    - patterns:
+      - *id064
+      - pattern-inside: |-
+          import android.app.PendingIntent.$API_DIRECT_METHOD
+          ...
+      - &id065
+        metavariable-regex:
+          metavariable: $API_DIRECT_METHOD
+          regex: ^(?:get(?:Activity|Activities|Broadcast|Service|ForegroundService))$
+      - *id038
+      - *id039
+      - *id040
+      - *id041
+      - *id042
+      - *id043
+      - *id044
+      - *id045
+      - *id046
+      - *id047
+      - *id048
+      - *id049
+      - *id050
+      - *id051
+    - patterns:
+      - *id064
+      - pattern-inside: |-
+          import android.app.PendingIntent.$API_DIRECT_METHOD as $API_IMPORTED
+          ...
+      - *id065
+      - *id013
+      - *id014
+      - *id015
+      - *id016
+      - *id017
+      - *id018
+      - *id019
+      - *id020
+      - *id021
+      - *id022
+      - *id023
+      - *id024
+      - *id025
+      - *id026
+    - patterns:
+      - *id064
+      - metavariable-comparison:
+          comparison: str($API) == "android.app.PendingIntent"
+      - *id028
+      - *id029
+      - *id030
+      - *id031
+      - *id054
+      - *id055
+      - *id056
+      - *id057
+      - *id032
+      - *id058
+      - *id059
+      - *id060
+      - *id061
+  - pattern-either:
+    - patterns:
+      - &id066
+        pattern: android.app.PendingIntent.$FACTORY($CONTEXT, $CODE, $INTENT, <... $MUT_VALUE.FLAG_MUTABLE ...>, ...)
+      - pattern-inside: |-
+          import android.app.$MUT_IMPORTED
+          ...
       - metavariable-regex:
-          metavariable: $METHOD
-          regex: '^(v|d|i|w|e|wtf)$'
+          metavariable: $MUT_IMPORTED
+          regex: ^PendingIntent$
+      - &id067
+        metavariable-comparison:
+          comparison: str($MUT_VALUE) == str($MUT_IMPORTED)
+      - &id068
+        pattern-not-inside: |-
+          $...BEFORE
+          class $MUT_IMPORTED(...) {
+              ...
+          }
+          $...AFTER
+      - &id069
+        pattern-not-inside: |-
+          $...BEFORE
+          object $MUT_IMPORTED {
+              ...
+          }
+          $...AFTER
+      - &id070
+        pattern-not-inside: |-
+          $...BEFORE
+          object $MUT_IMPORTED { ... }
+          $...AFTER
+      - &id071
+        pattern-not-inside: |-
+          $...BEFORE
+          interface $MUT_IMPORTED {
+              ...
+          }
+          $...AFTER
+      - &id072
+        pattern-not-inside: |-
+          $...BEFORE
+          typealias $MUT_IMPORTED = $TARGET
+          $...AFTER
+      - &id073
+        pattern-not-inside: |-
+          $...BEFORE
+          val $MUT_IMPORTED = $VALUE
+          $...AFTER
+      - &id074
+        pattern-not-inside: |-
+          $...BEFORE
+          var $MUT_IMPORTED = $VALUE
+          $...AFTER
+      - &id075
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $MUT_IMPORTED(...) = $BODY
+          $...AFTER
+      - &id076
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $MUT_IMPORTED(...) {
+              ...
+          }
+          $...AFTER
+      - &id077
+        pattern-not-inside: 'fun $FUNCTION(..., $MUT_IMPORTED: $TYPE, ...) { ... }'
+      - &id078
+        pattern-not-inside: 'fun $FUNCTION(..., $MUT_IMPORTED: $TYPE, ...) = $BODY'
+      - &id079
+        pattern-not-inside: |-
+          class $CLASS(..., val $MUT_IMPORTED: $TYPE, ...) {
+              ...
+          }
+      - &id080
+        pattern-not-inside: |-
+          class $CLASS(..., var $MUT_IMPORTED: $TYPE, ...) {
+              ...
+          }
+    - patterns:
+      - *id066
+      - pattern-inside: |-
+          import android.app.PendingIntent as $MUT_IMPORTED
+          ...
+      - *id067
+      - *id068
+      - *id069
+      - *id070
+      - *id071
+      - *id072
+      - *id073
+      - *id074
+      - *id075
+      - *id076
+      - *id077
+      - *id078
+      - *id079
+      - *id080
+    - patterns:
+      - *id064
       - metavariable-regex:
-          metavariable: $SECRET
-          regex: '(?i).*(password|passwd|token|secret|api_?key|authorization).*'
-
-  - id: kotlin.security.android.sensitive-value-on-clipboard
-    languages: [kotlin]
-    severity: INFO
-    message: >-
-      A value whose name suggests a credential or token is copied to the
-      system clipboard. Avoid the clipboard for secrets or clear it promptly.
-    metadata:
-      category: security
-      technology: [android, clipboard]
-      cwe: ["CWE-200"]
-      confidence: LOW
-    patterns:
-      - pattern: $MANAGER.setPrimaryClip(ClipData.newPlainText(..., $SECRET))
+          metavariable: $FLAGS
+          regex: |-
+            (?xs)\A(?>(?&BC)|(?&LC)|\s++|[()]|(?&QN))*?android(?&WS)\.(?&WS)app(?&WS)\.(?&WS)PendingIntent(?&WS)\.(?&WS)FLAG_MUTABLE(?![A-Za-z0-9_])(?>(?&BC)|(?&LC)|\s++|[()]|(?&QN))*\z(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - *id028
+      - *id029
+      - *id030
+      - *id031
+      - *id054
+      - *id055
+      - *id056
+      - *id057
+      - *id032
+      - *id058
+      - *id059
+      - *id060
+      - *id061
+  - pattern-either:
+    - patterns:
+      - &id081
+        pattern: android.app.PendingIntent.$FACTORY($CONTEXT, $CODE, $INTENT, <... $UNSAFE_VALUE.FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT
+          ...>, ...)
+      - pattern-inside: |-
+          import android.app.$UNSAFE_IMPORTED
+          ...
       - metavariable-regex:
-          metavariable: $SECRET
-          regex: '(?i).*(password|passwd|token|secret|api_?key|authorization).*'
-
-  - id: kotlin.security.android.public-external-storage-write
-    languages: [kotlin]
-    severity: INFO
-    message: >-
-      Data is written to public external storage, where other apps or users
-      may access it. Keep sensitive data in app-private storage.
-    metadata:
-      category: security
-      technology: [android, storage]
-      cwe: ["CWE-200"]
-      confidence: MEDIUM
-    pattern-either:
-      - pattern: File(Environment.getExternalStorageDirectory(), ...).writeText(...)
-      - pattern: File(Environment.getExternalStorageDirectory(), ...).writeBytes(...)
-      - pattern: File(Environment.getExternalStoragePublicDirectory(...), ...).writeText(...)
-      - pattern: File(Environment.getExternalStoragePublicDirectory(...), ...).writeBytes(...)
-  - id: kotlin.security.server.spring-csrf-disabled
-    message: Spring Security CSRF protection is disabled. Restrict this to stateless APIs and document the authentication model.
-    severity: INFO
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [spring]
-      cwe: "CWE-352: Cross-Site Request Forgery"
-      confidence: MEDIUM
-    pattern-either:
-      - pattern: $HTTP.csrf().disable()
-      - pattern: $HTTP.csrf { it.disable() }
-      - pattern: $HTTP.csrf { $CSRF -> $CSRF.disable() }
-
-  - id: kotlin.security.server.spring-catchall-permit-all
-    message: A catch-all Spring Security authorization rule permits every request. Narrow the matcher or require authentication.
-    severity: INFO
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [spring]
-      cwe: "CWE-862: Missing Authorization"
-      confidence: MEDIUM
-    pattern-either:
-      - pattern: $AUTH.anyRequest().permitAll()
-      - pattern: authorize(anyRequest, permitAll)
-
-  - id: kotlin.security.server.spring-ignore-all-paths
-    message: Spring Security ignores every path, bypassing its filter chain. Limit ignored paths to static assets that need no security controls.
-    severity: ERROR
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [spring]
-      cwe: "CWE-862: Missing Authorization"
-      confidence: HIGH
-    pattern-either:
-      - pattern: $WEB.ignoring().requestMatchers("/**")
-      - pattern: $WEB.ignoring().antMatchers("/**")
-
-  - id: kotlin.security.server.spring-cross-origin-wildcard
-    message: This Spring endpoint accepts requests from every origin. Set an explicit origin allowlist for non-public endpoints.
-    severity: INFO
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [spring]
-      cwe: "CWE-942: Permissive Cross-domain Policy with Untrusted Domains"
-      confidence: MEDIUM
-    pattern-regex: '(?m)^\s*@CrossOrigin\s*\(\s*(?:origins\s*=\s*\[\s*)?"\*"\s*(?:\])?\s*\)'
-
-  - id: kotlin.security.server.spring-credentialed-wildcard-cors
-    message: Credentialed CORS with a wildcard origin is unsafe and may be rejected by Spring. Use explicit trusted origins.
-    severity: WARNING
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [spring]
-      cwe: "CWE-942: Permissive Cross-domain Policy with Untrusted Domains"
-      confidence: HIGH
-    pattern-either:
-      - pattern: |
-          CorsConfiguration().apply {
-            ...
-            allowedOrigins = listOf("*")
-            ...
-            allowCredentials = true
-            ...
+          metavariable: $UNSAFE_IMPORTED
+          regex: ^PendingIntent$
+      - &id082
+        metavariable-comparison:
+          comparison: str($UNSAFE_VALUE) == str($UNSAFE_IMPORTED)
+      - &id083
+        pattern-not-inside: |-
+          $...BEFORE
+          class $UNSAFE_IMPORTED(...) {
+              ...
           }
-      - pattern: |
-          CorsConfiguration().apply {
-            ...
-            allowCredentials = true
-            ...
-            allowedOrigins = listOf("*")
-            ...
+          $...AFTER
+      - &id084
+        pattern-not-inside: |-
+          $...BEFORE
+          object $UNSAFE_IMPORTED {
+              ...
           }
-      - pattern: |
-          CorsConfiguration().apply {
-            ...
-            addAllowedOrigin("*")
-            ...
-            allowCredentials = true
-            ...
+          $...AFTER
+      - &id085
+        pattern-not-inside: |-
+          $...BEFORE
+          object $UNSAFE_IMPORTED { ... }
+          $...AFTER
+      - &id086
+        pattern-not-inside: |-
+          $...BEFORE
+          interface $UNSAFE_IMPORTED {
+              ...
           }
-      - pattern: |
-          CorsConfiguration().apply {
-            ...
-            allowCredentials = true
-            ...
-            addAllowedOrigin("*")
-            ...
+          $...AFTER
+      - &id087
+        pattern-not-inside: |-
+          $...BEFORE
+          typealias $UNSAFE_IMPORTED = $TARGET
+          $...AFTER
+      - &id088
+        pattern-not-inside: |-
+          $...BEFORE
+          val $UNSAFE_IMPORTED = $VALUE
+          $...AFTER
+      - &id089
+        pattern-not-inside: |-
+          $...BEFORE
+          var $UNSAFE_IMPORTED = $VALUE
+          $...AFTER
+      - &id090
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $UNSAFE_IMPORTED(...) = $BODY
+          $...AFTER
+      - &id091
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $UNSAFE_IMPORTED(...) {
+              ...
           }
-
-  - id: kotlin.security.server.ktor-cors-any-host
-    message: Ktor CORS accepts requests from any host. Add only the origins needed by this service.
-    severity: INFO
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [ktor]
-      cwe: "CWE-942: Permissive Cross-domain Policy with Untrusted Domains"
-      confidence: MEDIUM
-    patterns:
-      - pattern-inside: |
-          install(CORS) {
-            ...
+          $...AFTER
+      - &id092
+        pattern-not-inside: 'fun $FUNCTION(..., $UNSAFE_IMPORTED: $TYPE, ...) { ... }'
+      - &id093
+        pattern-not-inside: 'fun $FUNCTION(..., $UNSAFE_IMPORTED: $TYPE, ...) = $BODY'
+      - &id094
+        pattern-not-inside: |-
+          class $CLASS(..., val $UNSAFE_IMPORTED: $TYPE, ...) {
+              ...
           }
-      - pattern: anyHost()
-
-  - id: kotlin.security.server.cookie-secure-disabled
-    message: This cookie is explicitly allowed over HTTP. Set its Secure flag for production sessions or credentials.
-    severity: WARNING
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [spring, ktor, servlet]
-      cwe: "CWE-614: Sensitive Cookie in HTTPS Session Without 'Secure' Attribute"
-      confidence: MEDIUM
-    pattern-either:
-      - pattern: $COOKIE.isSecure = false
-      - pattern: $COOKIE.secure = false
-      - pattern: $COOKIE.setSecure(false)
-      - pattern: cookie(..., secure = false, ...)
-
-  - id: kotlin.security.server.cookie-http-only-disabled
-    message: This cookie is readable by client-side scripts. Enable HttpOnly for sessions and credentials.
-    severity: WARNING
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [spring, ktor, servlet]
-      cwe: "CWE-1004: Sensitive Cookie Without 'HttpOnly' Flag"
-      confidence: MEDIUM
-    pattern-either:
-      - pattern: $COOKIE.isHttpOnly = false
-      - pattern: $COOKIE.httpOnly = false
-      - pattern: $COOKIE.setHttpOnly(false)
-      - pattern: cookie(..., httpOnly = false, ...)
-
-  - id: kotlin.security.server.request-to-jdbc-template-sql
-    message: Request-controlled text reaches a JdbcTemplate SQL argument. Use parameters or prepared statements.
-    severity: ERROR
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [spring, jdbc]
-      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
-      confidence: HIGH
-    mode: taint
-    pattern-sources:
-      - pattern: $REQ.getParameter(...)
-      - pattern: call.request.queryParameters[$KEY]
-      - pattern: call.parameters[$KEY]
-      - pattern: call.receiveText()
-    pattern-sinks:
-      - patterns:
-          - pattern-inside: $JDBC.query($SQL, ...)
-          - pattern: $SQL
-      - patterns:
-          - pattern-inside: $JDBC.queryForObject($SQL, ...)
-          - pattern: $SQL
-      - patterns:
-          - pattern-inside: $JDBC.update($SQL, ...)
-          - pattern: $SQL
-      - patterns:
-          - pattern-inside: $JDBC.execute($SQL, ...)
-          - pattern: $SQL
-
-  - id: kotlin.security.server.request-to-native-query
-    message: Request-controlled text reaches a native JPA SQL query. Use bound parameters and a fixed query template.
-    severity: ERROR
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [jpa]
-      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
-      confidence: HIGH
-    mode: taint
-    pattern-sources:
-      - pattern: $REQ.getParameter(...)
-      - pattern: call.request.queryParameters[$KEY]
-      - pattern: call.parameters[$KEY]
-      - pattern: call.receiveText()
-    pattern-sinks:
-      - patterns:
-          - pattern-inside: $EM.createNativeQuery($SQL, ...)
-          - pattern: $SQL
-
-  - id: kotlin.security.server.request-to-jpql-query
-    message: Request-controlled text reaches a JPQL query. Keep the query fixed and bind variable values as parameters.
-    severity: ERROR
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [jpa]
-      cwe: "CWE-943: Improper Neutralization of Special Elements in Data Query Logic"
-      confidence: HIGH
-    mode: taint
-    pattern-sources:
-      - pattern: $REQ.getParameter(...)
-      - pattern: call.request.queryParameters[$KEY]
-      - pattern: call.parameters[$KEY]
-      - pattern: call.receiveText()
-    pattern-sinks:
-      - patterns:
-          - pattern-inside: $EM.createQuery($QUERY, ...)
-          - pattern: $QUERY
-
-  - id: kotlin.security.server.request-to-spel
-    message: Request-controlled text is parsed as a Spring expression. Use a fixed expression or constrain the input to data.
-    severity: ERROR
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [spring]
-      cwe: "CWE-917: Improper Neutralization of Special Elements used in an Expression Language Statement"
-      confidence: HIGH
-    mode: taint
-    pattern-sources:
-      - pattern: $REQ.getParameter(...)
-      - pattern: call.request.queryParameters[$KEY]
-      - pattern: call.parameters[$KEY]
-      - pattern: call.receiveText()
-    pattern-sinks:
-      - patterns:
-          - pattern-inside: $PARSER.parseExpression($EXPR)
-          - pattern: $EXPR
-
-  - id: kotlin.security.server.request-to-file-access
-    message: Request-controlled path reaches a file read or write. Resolve it under an allowed base directory and enforce that boundary.
-    severity: ERROR
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [jvm]
-      cwe: "CWE-22: Improper Limitation of a Pathname to a Restricted Directory"
-      confidence: HIGH
-    mode: taint
-    pattern-sources:
-      - pattern: $REQ.getParameter(...)
-      - pattern: call.request.queryParameters[$KEY]
-      - pattern: call.parameters[$KEY]
-      - pattern: call.receiveText()
-    pattern-sinks:
-      - patterns:
-          - pattern-inside: File($PATH).readText(...)
-          - pattern: $PATH
-      - patterns:
-          - pattern-inside: File($PATH).readBytes(...)
-          - pattern: $PATH
-      - patterns:
-          - pattern-inside: File($PATH).writeText(...)
-          - pattern: $PATH
-      - patterns:
-          - pattern-inside: File($PATH).writeBytes(...)
-          - pattern: $PATH
-      - patterns:
-          - pattern-inside: Files.readAllBytes(Paths.get($PATH, ...))
-          - pattern: $PATH
-      - patterns:
-          - pattern-inside: Files.write(Paths.get($PATH, ...), ...)
-          - pattern: $PATH
-
-  - id: kotlin.security.server.request-to-url-connection
-    message: Request-controlled URL reaches an outbound connection. Validate scheme, host, and resolved address against an allowlist.
-    severity: ERROR
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [jvm]
-      cwe: "CWE-918: Server-Side Request Forgery"
-      confidence: HIGH
-    mode: taint
-    pattern-sources:
-      - pattern: $REQ.getParameter(...)
-      - pattern: call.request.queryParameters[$KEY]
-      - pattern: call.parameters[$KEY]
-      - pattern: call.receiveText()
-    pattern-sinks:
-      - patterns:
-          - pattern-inside: URL($URL).openConnection(...)
-          - pattern: $URL
-      - patterns:
-          - pattern-inside: URL($URL).openStream()
-          - pattern: $URL
-
-  - id: kotlin.security.server.request-to-okhttp-url
-    message: Request-controlled URL reaches an OkHttp request. Restrict outbound destinations to trusted schemes and hosts.
-    severity: ERROR
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [okhttp]
-      cwe: "CWE-918: Server-Side Request Forgery"
-      confidence: HIGH
-    mode: taint
-    pattern-sources:
-      - pattern: $REQ.getParameter(...)
-      - pattern: call.request.queryParameters[$KEY]
-      - pattern: call.parameters[$KEY]
-      - pattern: call.receiveText()
-    pattern-sinks:
-      - patterns:
-          - pattern-inside: Request.Builder().url($URL)
-          - pattern: $URL
-      - patterns:
-          - pattern-inside: okhttp3.Request.Builder().url($URL)
-          - pattern: $URL
-
-  - id: kotlin.security.server.request-to-html-response
-    message: Request-controlled text is returned as HTML. Encode it for the HTML context or use a safe template renderer.
-    severity: ERROR
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [ktor]
-      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation"
-      confidence: HIGH
-    mode: taint
-    pattern-sources:
-      - pattern: $REQ.getParameter(...)
-      - pattern: call.request.queryParameters[$KEY]
-      - pattern: call.parameters[$KEY]
-      - pattern: call.receiveText()
-    pattern-sinks:
-      - patterns:
-          - pattern-inside: call.respondText($HTML, ContentType.Text.Html)
-          - pattern: $HTML
-      - patterns:
-          - pattern-inside: call.respondText($HTML, contentType = ContentType.Text.Html)
-          - pattern: $HTML
-
-  - id: kotlin.security.server.request-to-snakeyaml-load
-    message: Untrusted YAML is loaded with SnakeYAML. Use a safe constructor and restrict allowed types.
-    severity: WARNING
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [snakeyaml]
-      cwe: "CWE-502: Deserialization of Untrusted Data"
-      confidence: HIGH
-    mode: taint
-    pattern-sources:
-      - pattern: $REQ.getParameter(...)
-      - pattern: call.request.queryParameters[$KEY]
-      - pattern: call.parameters[$KEY]
-      - pattern: call.receiveText()
-    pattern-sinks:
-      - patterns:
-          - pattern-inside: Yaml().load($DATA)
-          - pattern: $DATA
-      - patterns:
-          - pattern-inside: org.yaml.snakeyaml.Yaml().load($DATA)
-          - pattern: $DATA
-
-  - id: kotlin.security.server.jackson-unsafe-default-typing
-    message: Jackson default typing can deserialize attacker-selected classes. Use explicit subtype allowlists and safe polymorphic configuration.
-    severity: WARNING
-    languages: [kotlin]
-    metadata:
-      category: security
-      technology: [jackson]
-      cwe: "CWE-502: Deserialization of Untrusted Data"
-      confidence: HIGH
-    pattern-either:
-      - pattern: $MAPPER.enableDefaultTyping(...)
-      - pattern: $MAPPER.activateDefaultTyping(LaissezFaireSubTypeValidator.instance, ...)
-      - pattern: $MAPPER.activateDefaultTyping(com.fasterxml.jackson.databind.jsontype.impl.LaissezFaireSubTypeValidator.instance, ...)
+      - &id095
+        pattern-not-inside: |-
+          class $CLASS(..., var $UNSAFE_IMPORTED: $TYPE, ...) {
+              ...
+          }
+    - patterns:
+      - *id081
+      - pattern-inside: |-
+          import android.app.PendingIntent as $UNSAFE_IMPORTED
+          ...
+      - *id082
+      - *id083
+      - *id084
+      - *id085
+      - *id086
+      - *id087
+      - *id088
+      - *id089
+      - *id090
+      - *id091
+      - *id092
+      - *id093
+      - *id094
+      - *id095
+    - patterns:
+      - *id064
+      - metavariable-regex:
+          metavariable: $FLAGS
+          regex: |-
+            (?xs)\A(?>(?&BC)|(?&LC)|\s++|[()]|(?&QN))*?android(?&WS)\.(?&WS)app(?&WS)\.(?&WS)PendingIntent(?&WS)\.(?&WS)FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT(?![A-Za-z0-9_])(?>(?&BC)|(?&LC)|\s++|[()]|(?&QN))*\z(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - *id028
+      - *id029
+      - *id030
+      - *id031
+      - *id054
+      - *id055
+      - *id056
+      - *id057
+      - *id032
+      - *id058
+      - *id059
+      - *id060
+      - *id061
+- id: android.authz.intent-launch-protection-disabled
+  languages: *id002
+  severity: INFO
+  message: This call removes Android 16's intent launch security protection. Review why the opt-out is needed. Validate the
+    source, destination component and delegated URI permissions before launching a nested intent.
+  metadata:
+    category: security
+    subcategory: *id003
+    confidence: HIGH
+    technology: *id062
+    cwe: *id063
+    masvs: *id004
+    scope: Explicit calls on an Android Intent. A call alone cannot establish untrusted provenance, a reachable launch or
+      exploitability.
+    references:
+    - https://hacktricks.wiki/en/mobile-pentesting/android-checklist.html
+    - https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-1/
+    - https://developer.android.com/reference/android/content/Intent#removeLaunchSecurityProtection()
+    semgrep-version: 1.190.0
+    mapping-source: Custom mapping to OWASP MASVS; not an OWASP-endorsed rule.
+    analysis-limits: Single-file Semgrep CE source analysis. No complete cross-file type resolution, manifest reachability,
+      runtime behavior or interprocedural security-policy proof.
+  patterns:
+  - pattern-either:
+    - pattern-regex: (?s)\A.*\bremoveLaunchSecurityProtection\b.*\z
+  - pattern-either:
+    - patterns:
+      - pattern: $INTENT.removeLaunchSecurityProtection()
+      - pattern-either:
+        - patterns:
+          - &id097
+            patterns:
+            - pattern-either:
+              - pattern-inside: 'fun $DECLARATION(..., $INTENT: $DECLARED_TYPE, ...) { ... }'
+              - pattern-inside: 'fun $DECLARATION(..., $INTENT: $DECLARED_TYPE, ...) = $BODY'
+              - pattern-inside: |-
+                  class $DECLARATION(..., val $INTENT: $DECLARED_TYPE, ...) {
+                      ...
+                  }
+              - pattern-inside: |-
+                  class $DECLARATION(..., var $INTENT: $DECLARED_TYPE, ...) {
+                      ...
+                  }
+              - pattern-inside: |-
+                  class $DECLARATION(...) {
+                      ...
+                      val $INTENT: $DECLARED_TYPE = $INITIAL
+                      ...
+                  }
+              - pattern-inside: |-
+                  class $DECLARATION(...) {
+                      ...
+                      var $INTENT: $DECLARED_TYPE = $INITIAL
+                      ...
+                  }
+              - pattern-inside: |-
+                  val $INTENT: $DECLARED_TYPE = $INITIAL
+                  ...
+              - pattern-inside: |-
+                  var $INTENT: $DECLARED_TYPE = $INITIAL
+                  ...
+            - metavariable-type:
+                metavariable: $INTENT
+                type: android.content.Intent
+          - *id096
+        - patterns:
+          - *id097
+          - *id098
+          - *id028
+          - *id029
+          - *id030
+          - *id031
+          - *id099
+          - *id100
+          - *id032
+          - *id101
+          - *id102
+          - *id103
+          - *id104
+          - *id105
+          - *id106
+          - *id107
+          - *id108
+          - *id109
+          - *id110
+          - *id111
+          - *id112
+          - *id113
+      - *id007
+      - *id008
+      - *id009
+      - *id010
+      - *id011
+    - patterns:
+      - pattern: android.content.Intent(...).removeLaunchSecurityProtection()
+      - pattern-either:
+        - patterns:
+          - &id114
+            pattern: $CREATOR(...).removeLaunchSecurityProtection()
+          - pattern-inside: |-
+              import android.content.$CREATOR_IMPORTED
+              ...
+          - metavariable-regex:
+              metavariable: $CREATOR_IMPORTED
+              regex: ^Intent$
+          - &id115
+            metavariable-comparison:
+              comparison: str($CREATOR) == str($CREATOR_IMPORTED)
+          - &id116
+            pattern-not-inside: |-
+              $...BEFORE
+              class $CREATOR_IMPORTED(...) {
+                  ...
+              }
+              $...AFTER
+          - &id117
+            pattern-not-inside: |-
+              $...BEFORE
+              object $CREATOR_IMPORTED {
+                  ...
+              }
+              $...AFTER
+          - &id118
+            pattern-not-inside: |-
+              $...BEFORE
+              object $CREATOR_IMPORTED { ... }
+              $...AFTER
+          - &id119
+            pattern-not-inside: |-
+              $...BEFORE
+              interface $CREATOR_IMPORTED {
+                  ...
+              }
+              $...AFTER
+          - &id120
+            pattern-not-inside: |-
+              $...BEFORE
+              typealias $CREATOR_IMPORTED = $TARGET
+              $...AFTER
+          - &id121
+            pattern-not-inside: |-
+              $...BEFORE
+              val $CREATOR_IMPORTED = $VALUE
+              $...AFTER
+          - &id122
+            pattern-not-inside: |-
+              $...BEFORE
+              var $CREATOR_IMPORTED = $VALUE
+              $...AFTER
+          - &id123
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $CREATOR_IMPORTED(...) = $BODY
+              $...AFTER
+          - &id124
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $CREATOR_IMPORTED(...) {
+                  ...
+              }
+              $...AFTER
+          - &id125
+            pattern-not-inside: 'fun $FUNCTION(..., $CREATOR_IMPORTED: $TYPE, ...) { ... }'
+          - &id126
+            pattern-not-inside: 'fun $FUNCTION(..., $CREATOR_IMPORTED: $TYPE, ...) = $BODY'
+          - &id127
+            pattern-not-inside: |-
+              class $CLASS(..., val $CREATOR_IMPORTED: $TYPE, ...) {
+                  ...
+              }
+          - &id128
+            pattern-not-inside: |-
+              class $CLASS(..., var $CREATOR_IMPORTED: $TYPE, ...) {
+                  ...
+              }
+        - patterns:
+          - *id114
+          - pattern-inside: |-
+              import android.content.Intent as $CREATOR_IMPORTED
+              ...
+          - *id115
+          - *id116
+          - *id117
+          - *id118
+          - *id119
+          - *id120
+          - *id121
+          - *id122
+          - *id123
+          - *id124
+          - *id125
+          - *id126
+          - *id127
+          - *id128
+        - patterns:
+          - *id114
+          - metavariable-comparison:
+              comparison: str($CREATOR) == "android.content.Intent"
+          - *id028
+          - *id029
+          - *id030
+          - *id031
+          - *id054
+          - *id055
+          - *id056
+          - *id057
+          - *id032
+          - *id058
+          - *id059
+          - *id060
+          - *id061
+- id: android.authz.web-message-listener-all-origins
+  languages: *id002
+  severity: INFO
+  message: Review this '*' in the native WebView message listener's origin-set construction. Standard collection factories
+    make it an all-origins policy. Restrict allowed origins and authorize sensitive operations using the source origin and
+    frame information.
+  metadata:
+    category: security
+    subcategory: *id003
+    confidence: MEDIUM
+    technology:
+    - android
+    - kotlin
+    - webview
+    - androidx
+    cwe:
+    - 'CWE-346: Origin Validation Error'
+    masvs: &id164
+    - MASVS-PLATFORM-2
+    scope: Singleton wildcard construction in the allowedOriginRules argument. Common helper shadows are excluded. Helper
+      resolution, independent listener authorization and exposed functionality require review.
+    references:
+    - https://hacktricks.wiki/en/mobile-pentesting/android-checklist.html
+    - https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2/
+    - https://developer.android.com/reference/androidx/webkit/WebViewCompat#addWebMessageListener(android.webkit.WebView,java.lang.String,java.util.Set,androidx.webkit.WebViewCompat.WebMessageListener)
+    semgrep-version: 1.190.0
+    mapping-source: Custom mapping to OWASP MASVS; not an OWASP-endorsed rule.
+    analysis-limits: Single-file Semgrep CE source analysis. No complete cross-file type resolution, manifest reachability,
+      runtime behavior or interprocedural security-policy proof.
+  patterns:
+  - pattern-either:
+    - pattern-regex: (?s)\A.*\baddWebMessageListener\b.*\z
+  - pattern-regex: (?s)\A.*(?:\b`?WebViewCompat`?(?:(?:\s|/\*.*?\*/|//[^\r\n]*(?:\r\n?|\n|\z))*\))*(?:\s|/\*.*?\*/|//[^\r\n]*(?:\r\n?|\n|\z))*\.(?:\s|/\*.*?\*/|//[^\r\n]*(?:\r\n?|\n|\z))*`?addWebMessageListener`?\b|\bimport(?:\s|/\*.*?\*/|//[^\r\n]*(?:\r\n?|\n|\z))*`?androidx`?(?:\s|/\*.*?\*/|//[^\r\n]*(?:\r\n?|\n|\z))*\.(?:\s|/\*.*?\*/|//[^\r\n]*(?:\r\n?|\n|\z))*`?webkit`?(?:\s|/\*.*?\*/|//[^\r\n]*(?:\r\n?|\n|\z))*\.(?:\s|/\*.*?\*/|//[^\r\n]*(?:\r\n?|\n|\z))*`?WebViewCompat`?(?:\s|/\*.*?\*/|//[^\r\n]*(?:\r\n?|\n|\z))*(?:as\b|\.(?:\s|/\*.*?\*/|//[^\r\n]*(?:\r\n?|\n|\z))*`?addWebMessageListener`?\b)).*\z
+  - pattern: androidx.webkit.WebViewCompat.addWebMessageListener($VIEW, $NAME, $ORIGINS, $LISTENER)
+  - pattern-either:
+    - patterns:
+      - pattern-either:
+        - patterns:
+          - &id129
+            pattern: $API.addWebMessageListener($VIEW, $NAME, $COLLECTION_OWNER.$COLLECTION_METHOD("*"), $LISTENER)
+          - pattern-inside: |-
+              import kotlin.$COLLECTION_IMPORTED
+              ...
+          - metavariable-regex:
+              metavariable: $COLLECTION_IMPORTED
+              regex: ^collections$
+          - &id130
+            metavariable-comparison:
+              comparison: str($COLLECTION_OWNER) == str($COLLECTION_IMPORTED)
+          - &id131
+            pattern-not-inside: |-
+              $...BEFORE
+              class $COLLECTION_IMPORTED(...) {
+                  ...
+              }
+              $...AFTER
+          - &id132
+            pattern-not-inside: |-
+              $...BEFORE
+              object $COLLECTION_IMPORTED {
+                  ...
+              }
+              $...AFTER
+          - &id133
+            pattern-not-inside: |-
+              $...BEFORE
+              object $COLLECTION_IMPORTED { ... }
+              $...AFTER
+          - &id134
+            pattern-not-inside: |-
+              $...BEFORE
+              interface $COLLECTION_IMPORTED {
+                  ...
+              }
+              $...AFTER
+          - &id135
+            pattern-not-inside: |-
+              $...BEFORE
+              typealias $COLLECTION_IMPORTED = $TARGET
+              $...AFTER
+          - &id136
+            pattern-not-inside: |-
+              $...BEFORE
+              val $COLLECTION_IMPORTED = $VALUE
+              $...AFTER
+          - &id137
+            pattern-not-inside: |-
+              $...BEFORE
+              var $COLLECTION_IMPORTED = $VALUE
+              $...AFTER
+          - &id138
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $COLLECTION_IMPORTED(...) = $BODY
+              $...AFTER
+          - &id139
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $COLLECTION_IMPORTED(...) {
+                  ...
+              }
+              $...AFTER
+          - &id140
+            pattern-not-inside: 'fun $FUNCTION(..., $COLLECTION_IMPORTED: $TYPE, ...) { ... }'
+          - &id141
+            pattern-not-inside: 'fun $FUNCTION(..., $COLLECTION_IMPORTED: $TYPE, ...) = $BODY'
+          - &id142
+            pattern-not-inside: |-
+              class $CLASS(..., val $COLLECTION_IMPORTED: $TYPE, ...) {
+                  ...
+              }
+          - &id143
+            pattern-not-inside: |-
+              class $CLASS(..., var $COLLECTION_IMPORTED: $TYPE, ...) {
+                  ...
+              }
+        - patterns:
+          - *id129
+          - pattern-inside: |-
+              import kotlin.collections as $COLLECTION_IMPORTED
+              ...
+          - *id130
+          - *id131
+          - *id132
+          - *id133
+          - *id134
+          - *id135
+          - *id136
+          - *id137
+          - *id138
+          - *id139
+          - *id140
+          - *id141
+          - *id142
+          - *id143
+        - patterns:
+          - *id129
+          - pattern-inside: |-
+              import kotlin.collections.$COLLECTION_DIRECT_METHOD
+              ...
+          - &id144
+            metavariable-regex:
+              metavariable: $COLLECTION_DIRECT_METHOD
+              regex: ^(?:setOf|mutableSetOf)$
+          - &id145
+            metavariable-comparison:
+              comparison: str($COLLECTION_OWNER) == str($COLLECTION_DIRECT_METHOD)
+          - &id146
+            pattern-not-inside: |-
+              $...BEFORE
+              class $COLLECTION_DIRECT_METHOD(...) {
+                  ...
+              }
+              $...AFTER
+          - &id147
+            pattern-not-inside: |-
+              $...BEFORE
+              object $COLLECTION_DIRECT_METHOD {
+                  ...
+              }
+              $...AFTER
+          - &id148
+            pattern-not-inside: |-
+              $...BEFORE
+              object $COLLECTION_DIRECT_METHOD { ... }
+              $...AFTER
+          - &id149
+            pattern-not-inside: |-
+              $...BEFORE
+              interface $COLLECTION_DIRECT_METHOD {
+                  ...
+              }
+              $...AFTER
+          - &id150
+            pattern-not-inside: |-
+              $...BEFORE
+              typealias $COLLECTION_DIRECT_METHOD = $TARGET
+              $...AFTER
+          - &id151
+            pattern-not-inside: |-
+              $...BEFORE
+              val $COLLECTION_DIRECT_METHOD = $VALUE
+              $...AFTER
+          - &id152
+            pattern-not-inside: |-
+              $...BEFORE
+              var $COLLECTION_DIRECT_METHOD = $VALUE
+              $...AFTER
+          - &id153
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $COLLECTION_DIRECT_METHOD(...) = $BODY
+              $...AFTER
+          - &id154
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $COLLECTION_DIRECT_METHOD(...) {
+                  ...
+              }
+              $...AFTER
+          - &id155
+            pattern-not-inside: 'fun $FUNCTION(..., $COLLECTION_DIRECT_METHOD: $TYPE, ...) { ... }'
+          - &id156
+            pattern-not-inside: 'fun $FUNCTION(..., $COLLECTION_DIRECT_METHOD: $TYPE, ...) = $BODY'
+          - &id157
+            pattern-not-inside: |-
+              class $CLASS(..., val $COLLECTION_DIRECT_METHOD: $TYPE, ...) {
+                  ...
+              }
+          - &id158
+            pattern-not-inside: |-
+              class $CLASS(..., var $COLLECTION_DIRECT_METHOD: $TYPE, ...) {
+                  ...
+              }
+        - patterns:
+          - *id129
+          - pattern-inside: |-
+              import kotlin.collections.$COLLECTION_DIRECT_METHOD as $COLLECTION_IMPORTED
+              ...
+          - *id144
+          - *id130
+          - *id131
+          - *id132
+          - *id133
+          - *id134
+          - *id135
+          - *id136
+          - *id137
+          - *id138
+          - *id139
+          - *id140
+          - *id141
+          - *id142
+          - *id143
+        - patterns:
+          - *id129
+          - metavariable-comparison:
+              comparison: str($COLLECTION_OWNER) == "kotlin.collections"
+          - &id207
+            pattern-not-inside: |-
+              $...BEFORE
+              class kotlin(...) {
+                  ...
+              }
+              $...AFTER
+          - &id208
+            pattern-not-inside: |-
+              $...BEFORE
+              object kotlin {
+                  ...
+              }
+              $...AFTER
+          - &id209
+            pattern-not-inside: |-
+              $...BEFORE
+              object kotlin { ... }
+              $...AFTER
+          - &id210
+            pattern-not-inside: |-
+              $...BEFORE
+              interface kotlin {
+                  ...
+              }
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              typealias kotlin = $TARGET
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              val kotlin = $VALUE
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              var kotlin = $VALUE
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              fun kotlin(...) = $BODY
+              $...AFTER
+          - &id211
+            pattern-not-inside: |-
+              $...BEFORE
+              fun kotlin(...) {
+                  ...
+              }
+              $...AFTER
+          - pattern-not-inside: 'fun $FUNCTION(..., kotlin: $TYPE, ...) { ... }'
+          - pattern-not-inside: 'fun $FUNCTION(..., kotlin: $TYPE, ...) = $BODY'
+          - pattern-not-inside: |-
+              class $CLASS(..., val kotlin: $TYPE, ...) {
+                  ...
+              }
+          - pattern-not-inside: |-
+              class $CLASS(..., var kotlin: $TYPE, ...) {
+                  ...
+              }
+      - metavariable-regex:
+          metavariable: $COLLECTION_METHOD
+          regex: ^(?:setOf|mutableSetOf)$
+    - patterns:
+      - pattern-either:
+        - patterns:
+          - *id129
+          - pattern-inside: |-
+              import java.util.$COLLECTION_IMPORTED
+              ...
+          - metavariable-regex:
+              metavariable: $COLLECTION_IMPORTED
+              regex: ^Collections$
+          - *id130
+          - *id131
+          - *id132
+          - *id133
+          - *id134
+          - *id135
+          - *id136
+          - *id137
+          - *id138
+          - *id139
+          - *id140
+          - *id141
+          - *id142
+          - *id143
+        - patterns:
+          - *id129
+          - pattern-inside: |-
+              import java.util.Collections as $COLLECTION_IMPORTED
+              ...
+          - *id130
+          - *id131
+          - *id132
+          - *id133
+          - *id134
+          - *id135
+          - *id136
+          - *id137
+          - *id138
+          - *id139
+          - *id140
+          - *id141
+          - *id142
+          - *id143
+        - patterns:
+          - *id129
+          - pattern-inside: |-
+              import java.util.Collections.$COLLECTION_DIRECT_METHOD
+              ...
+          - &id159
+            metavariable-regex:
+              metavariable: $COLLECTION_DIRECT_METHOD
+              regex: ^(?:singleton)$
+          - *id145
+          - *id146
+          - *id147
+          - *id148
+          - *id149
+          - *id150
+          - *id151
+          - *id152
+          - *id153
+          - *id154
+          - *id155
+          - *id156
+          - *id157
+          - *id158
+        - patterns:
+          - *id129
+          - pattern-inside: |-
+              import java.util.Collections.$COLLECTION_DIRECT_METHOD as $COLLECTION_IMPORTED
+              ...
+          - *id159
+          - *id130
+          - *id131
+          - *id132
+          - *id133
+          - *id134
+          - *id135
+          - *id136
+          - *id137
+          - *id138
+          - *id139
+          - *id140
+          - *id141
+          - *id142
+          - *id143
+        - patterns:
+          - *id129
+          - metavariable-comparison:
+              comparison: str($COLLECTION_OWNER) == "java.util.Collections"
+          - &id212
+            pattern-not-inside: |-
+              $...BEFORE
+              class java(...) {
+                  ...
+              }
+              $...AFTER
+          - &id213
+            pattern-not-inside: |-
+              $...BEFORE
+              object java {
+                  ...
+              }
+              $...AFTER
+          - &id214
+            pattern-not-inside: |-
+              $...BEFORE
+              object java { ... }
+              $...AFTER
+          - &id215
+            pattern-not-inside: |-
+              $...BEFORE
+              interface java {
+                  ...
+              }
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              typealias java = $TARGET
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              val java = $VALUE
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              var java = $VALUE
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              fun java(...) = $BODY
+              $...AFTER
+          - &id216
+            pattern-not-inside: |-
+              $...BEFORE
+              fun java(...) {
+                  ...
+              }
+              $...AFTER
+          - pattern-not-inside: 'fun $FUNCTION(..., java: $TYPE, ...) { ... }'
+          - pattern-not-inside: 'fun $FUNCTION(..., java: $TYPE, ...) = $BODY'
+          - pattern-not-inside: |-
+              class $CLASS(..., val java: $TYPE, ...) {
+                  ...
+              }
+          - pattern-not-inside: |-
+              class $CLASS(..., var java: $TYPE, ...) {
+                  ...
+              }
+      - metavariable-regex:
+          metavariable: $COLLECTION_METHOD
+          regex: ^(?:singleton)$
+    - patterns:
+      - &id160
+        pattern: $API.addWebMessageListener($VIEW, $NAME, $COLLECTION_FUNCTION("*"), $LISTENER)
+      - metavariable-comparison:
+          comparison: str($COLLECTION_FUNCTION) == "setOf"
+      - pattern-not-inside: |-
+          $...BEFORE
+          class setOf(...) {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          object setOf {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          object setOf { ... }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          interface setOf {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          typealias setOf = $SHADOW_TARGET
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          fun setOf(...) = $SHADOW_BODY
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          fun setOf(...) {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          val setOf = $SHADOW_VALUE
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          var setOf = $SHADOW_VALUE
+          $...AFTER
+      - pattern-not-inside: 'fun $FACTORY_SCOPE(..., setOf: $FACTORY_TYPE, ...) { ... }'
+      - pattern-not-inside: 'fun $FACTORY_SCOPE(..., setOf: $FACTORY_TYPE, ...) = $BODY'
+      - pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., val setOf: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., var setOf: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - pattern-not-inside: |-
+          import $OTHER_MODULE.setOf
+          ...
+      - pattern-not-inside: |-
+          import $OTHER_MODULE.$OTHER_MEMBER as setOf
+          ...
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { setOf -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { setOf, $LAMBDA_PARAM_1 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, setOf -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { setOf, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, setOf, $LAMBDA_PARAM_2 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, setOf -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { setOf, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2, $LAMBDA_PARAM_3 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, setOf, $LAMBDA_PARAM_2, $LAMBDA_PARAM_3 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, setOf, $LAMBDA_PARAM_3 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2, setOf -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { setOf, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2, $LAMBDA_PARAM_3, $LAMBDA_PARAM_4
+          -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, setOf, $LAMBDA_PARAM_2, $LAMBDA_PARAM_3, $LAMBDA_PARAM_4
+          -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, setOf, $LAMBDA_PARAM_3, $LAMBDA_PARAM_4
+          -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2, setOf, $LAMBDA_PARAM_4
+          -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2, $LAMBDA_PARAM_3, setOf
+          -> ... }
+    - patterns:
+      - *id160
+      - metavariable-comparison:
+          comparison: str($COLLECTION_FUNCTION) == "mutableSetOf"
+      - pattern-not-inside: |-
+          $...BEFORE
+          class mutableSetOf(...) {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          object mutableSetOf {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          object mutableSetOf { ... }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          interface mutableSetOf {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          typealias mutableSetOf = $SHADOW_TARGET
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          fun mutableSetOf(...) = $SHADOW_BODY
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          fun mutableSetOf(...) {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          val mutableSetOf = $SHADOW_VALUE
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          var mutableSetOf = $SHADOW_VALUE
+          $...AFTER
+      - pattern-not-inside: 'fun $FACTORY_SCOPE(..., mutableSetOf: $FACTORY_TYPE, ...) { ... }'
+      - pattern-not-inside: 'fun $FACTORY_SCOPE(..., mutableSetOf: $FACTORY_TYPE, ...) = $BODY'
+      - pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., val mutableSetOf: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., var mutableSetOf: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - pattern-not-inside: |-
+          import $OTHER_MODULE.mutableSetOf
+          ...
+      - pattern-not-inside: |-
+          import $OTHER_MODULE.$OTHER_MEMBER as mutableSetOf
+          ...
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { mutableSetOf -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { mutableSetOf, $LAMBDA_PARAM_1 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, mutableSetOf -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { mutableSetOf, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, mutableSetOf, $LAMBDA_PARAM_2 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, mutableSetOf -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { mutableSetOf, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2, $LAMBDA_PARAM_3 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, mutableSetOf, $LAMBDA_PARAM_2, $LAMBDA_PARAM_3 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, mutableSetOf, $LAMBDA_PARAM_3 -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2, mutableSetOf -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { mutableSetOf, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2, $LAMBDA_PARAM_3, $LAMBDA_PARAM_4
+          -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, mutableSetOf, $LAMBDA_PARAM_2, $LAMBDA_PARAM_3, $LAMBDA_PARAM_4
+          -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, mutableSetOf, $LAMBDA_PARAM_3, $LAMBDA_PARAM_4
+          -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2, mutableSetOf, $LAMBDA_PARAM_4
+          -> ... }
+      - pattern-not-inside: $LAMBDA_SCOPE(...) { $LAMBDA_PARAM_0, $LAMBDA_PARAM_1, $LAMBDA_PARAM_2, $LAMBDA_PARAM_3, mutableSetOf
+          -> ... }
+  - pattern-either:
+    - patterns:
+      - &id161
+        pattern: $API.addWebMessageListener($VIEW, $NAME, $ORIGINS, $LISTENER)
+      - pattern-inside: |-
+          import androidx.webkit.$API_IMPORTED
+          ...
+      - metavariable-regex:
+          metavariable: $API_IMPORTED
+          regex: ^WebViewCompat$
+      - *id013
+      - *id014
+      - *id015
+      - *id016
+      - *id017
+      - *id018
+      - *id019
+      - *id020
+      - *id021
+      - *id022
+      - *id023
+      - *id024
+      - *id025
+      - *id026
+    - patterns:
+      - *id161
+      - pattern-inside: |-
+          import androidx.webkit.WebViewCompat as $API_IMPORTED
+          ...
+      - *id013
+      - *id014
+      - *id015
+      - *id016
+      - *id017
+      - *id018
+      - *id019
+      - *id020
+      - *id021
+      - *id022
+      - *id023
+      - *id024
+      - *id025
+      - *id026
+    - patterns:
+      - *id161
+      - pattern-inside: |-
+          import androidx.webkit.WebViewCompat.$API_DIRECT_METHOD
+          ...
+      - &id162
+        metavariable-regex:
+          metavariable: $API_DIRECT_METHOD
+          regex: ^(?:addWebMessageListener)$
+      - *id038
+      - *id039
+      - *id040
+      - *id041
+      - *id042
+      - *id043
+      - *id044
+      - *id045
+      - *id046
+      - *id047
+      - *id048
+      - *id049
+      - *id050
+      - *id051
+    - patterns:
+      - *id161
+      - pattern-inside: |-
+          import androidx.webkit.WebViewCompat.$API_DIRECT_METHOD as $API_IMPORTED
+          ...
+      - *id162
+      - *id013
+      - *id014
+      - *id015
+      - *id016
+      - *id017
+      - *id018
+      - *id019
+      - *id020
+      - *id021
+      - *id022
+      - *id023
+      - *id024
+      - *id025
+      - *id026
+    - patterns:
+      - *id161
+      - metavariable-comparison:
+          comparison: str($API) == "androidx.webkit.WebViewCompat"
+      - pattern-not-inside: |-
+          $...BEFORE
+          class androidx(...) {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          object androidx {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          object androidx { ... }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          interface androidx {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          typealias androidx = $TARGET
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          val androidx = $VALUE
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          var androidx = $VALUE
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          fun androidx(...) = $BODY
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          fun androidx(...) {
+              ...
+          }
+          $...AFTER
+      - pattern-not-inside: 'fun $FUNCTION(..., androidx: $TYPE, ...) { ... }'
+      - pattern-not-inside: 'fun $FUNCTION(..., androidx: $TYPE, ...) = $BODY'
+      - pattern-not-inside: |-
+          class $CLASS(..., val androidx: $TYPE, ...) {
+              ...
+          }
+      - pattern-not-inside: |-
+          class $CLASS(..., var androidx: $TYPE, ...) {
+              ...
+          }
+- id: android.authz.webview-unconditional-resource-grant
+  languages: *id002
+  severity: INFO
+  message: This callback passes the complete requested resource list to grant. Grant only the resource types the app supports,
+    with appropriate origin and user approval. Future WebView versions can add resource types.
+  metadata:
+    category: security
+    subcategory: *id003
+    confidence: MEDIUM
+    technology: &id166
+    - android
+    - kotlin
+    - webview
+    cwe: *id163
+    masvs: *id164
+    scope: An entire callback body or expression passes the complete request.resources/getResources() list to grant. Nullable
+      callback parameter variants are outside demonstrated coverage. External origin policy may authorize the requester; future
+      requested resource types still require review.
+    references:
+    - https://hacktricks.wiki/en/mobile-pentesting/android-checklist.html
+    - https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2/
+    - https://developer.android.com/reference/android/webkit/PermissionRequest#grant(java.lang.String[])
+    semgrep-version: 1.190.0
+    mapping-source: Custom mapping to OWASP MASVS; not an OWASP-endorsed rule.
+    analysis-limits: Single-file Semgrep CE source analysis. No complete cross-file type resolution, manifest reachability,
+      runtime behavior or interprocedural security-policy proof.
+  patterns:
+  - pattern-either:
+    - pattern-regex: (?s)\A.*\bonPermissionRequest\b.*\z
+  - pattern-either:
+    - pattern: |
+        override fun onPermissionRequest($REQUEST: android.webkit.PermissionRequest) {
+            $REQUEST.grant($REQUEST.resources)
+        }
+    - pattern: |
+        override fun onPermissionRequest($REQUEST: android.webkit.PermissionRequest) = $REQUEST.grant($REQUEST.resources)
+    - pattern: |
+        override fun onPermissionRequest($REQUEST: android.webkit.PermissionRequest) {
+            $REQUEST.grant($REQUEST.getResources())
+        }
+    - pattern: 'override fun onPermissionRequest($REQUEST: android.webkit.PermissionRequest) = $REQUEST.grant($REQUEST.getResources())'
+  - pattern-either:
+    - patterns:
+      - &id165
+        pattern-either:
+        - pattern: 'override fun onPermissionRequest($REQUEST: $DECLARED_TYPE) { ... }'
+        - pattern: 'override fun onPermissionRequest($REQUEST: $DECLARED_TYPE) = $BODY'
+      - *id096
+    - patterns:
+      - *id165
+      - *id098
+      - *id028
+      - *id029
+      - *id030
+      - *id031
+      - *id099
+      - *id100
+      - *id032
+      - *id101
+      - *id102
+      - *id103
+      - *id104
+      - *id105
+      - *id106
+      - *id107
+      - *id108
+      - *id109
+      - *id110
+      - *id111
+      - *id112
+      - *id113
+  - *id007
+  - *id008
+  - *id009
+  - *id010
+  - *id011
+- id: android.authz.webview-universal-file-origin-access
+  languages: *id002
+  severity: INFO
+  message: Universal access from file URLs is enabled for this WebView. This broadens the origins local JavaScript can access.
+    Keep this setting false and use WebViewAssetLoader with an HTTPS origin for packaged content.
+  metadata:
+    category: security
+    subcategory: *id003
+    confidence: HIGH
+    technology: *id166
+    cwe:
+    - 'CWE-942: Permissive Cross-domain Policy with Untrusted Domains'
+    masvs: *id164
+    scope: A literal true assignment or setter call on declared Android WebSettings, typed WebView settings/getters, or a
+      standard WebSettings.apply block of direct configuration statements. Nested receiver scopes, local property shadows
+      and visible custom apply extensions are excluded. Loaded content determines exposure; arbitrary scope functions and
+      inferred receivers are outside demonstrated coverage.
+    references:
+    - https://hacktricks.wiki/en/mobile-pentesting/android-checklist.html
+    - https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2/
+    - https://developer.android.com/reference/android/webkit/WebSettings#setAllowUniversalAccessFromFileURLs(boolean)
+    semgrep-version: 1.190.0
+    mapping-source: Custom mapping to OWASP MASVS; not an OWASP-endorsed rule.
+    analysis-limits: Single-file Semgrep CE source analysis. No complete cross-file type resolution, manifest reachability,
+      runtime behavior or interprocedural security-policy proof.
+  patterns:
+  - pattern-either:
+    - pattern-regex: (?s)\A.*\ballowUniversalAccessFromFileURLs\b.*\z
+    - pattern-regex: (?s)\A.*\bsetAllowUniversalAccessFromFileURLs\b.*\z
+  - pattern-either:
+    - patterns:
+      - pattern-either:
+        - pattern: $SETTINGS.allowUniversalAccessFromFileURLs = true
+        - pattern: $SETTINGS.setAllowUniversalAccessFromFileURLs(true)
+      - &id169
+        pattern-either:
+        - patterns:
+          - &id167
+            patterns:
+            - pattern-either:
+              - pattern-inside: 'fun $DECLARATION(..., $SETTINGS: $DECLARED_TYPE, ...) { ... }'
+              - pattern-inside: 'fun $DECLARATION(..., $SETTINGS: $DECLARED_TYPE, ...) = $BODY'
+              - pattern-inside: |-
+                  class $DECLARATION(..., val $SETTINGS: $DECLARED_TYPE, ...) {
+                      ...
+                  }
+              - pattern-inside: |-
+                  class $DECLARATION(..., var $SETTINGS: $DECLARED_TYPE, ...) {
+                      ...
+                  }
+              - pattern-inside: |-
+                  class $DECLARATION(...) {
+                      ...
+                      val $SETTINGS: $DECLARED_TYPE = $INITIAL
+                      ...
+                  }
+              - pattern-inside: |-
+                  class $DECLARATION(...) {
+                      ...
+                      var $SETTINGS: $DECLARED_TYPE = $INITIAL
+                      ...
+                  }
+              - pattern-inside: |-
+                  val $SETTINGS: $DECLARED_TYPE = $INITIAL
+                  ...
+              - pattern-inside: |-
+                  var $SETTINGS: $DECLARED_TYPE = $INITIAL
+                  ...
+            - metavariable-type:
+                metavariable: $SETTINGS
+                type: android.webkit.WebSettings
+          - *id096
+        - patterns:
+          - *id167
+          - *id098
+          - *id028
+          - *id029
+          - *id030
+          - *id031
+          - *id099
+          - *id100
+          - *id032
+          - *id101
+          - *id102
+          - *id103
+          - *id104
+          - *id105
+          - *id106
+          - *id107
+          - *id108
+          - *id109
+          - *id110
+          - *id111
+          - *id112
+          - *id113
+      - *id007
+      - *id008
+      - *id009
+      - *id010
+      - *id011
+    - patterns:
+      - pattern-either:
+        - pattern: $VIEW.settings.allowUniversalAccessFromFileURLs = true
+        - pattern: $VIEW.settings.setAllowUniversalAccessFromFileURLs(true)
+      - &id170
+        pattern-either:
+        - patterns:
+          - &id168
+            patterns:
+            - pattern-either:
+              - pattern-inside: 'fun $DECLARATION(..., $VIEW: $DECLARED_TYPE, ...) { ... }'
+              - pattern-inside: 'fun $DECLARATION(..., $VIEW: $DECLARED_TYPE, ...) = $BODY'
+              - pattern-inside: |-
+                  class $DECLARATION(..., val $VIEW: $DECLARED_TYPE, ...) {
+                      ...
+                  }
+              - pattern-inside: |-
+                  class $DECLARATION(..., var $VIEW: $DECLARED_TYPE, ...) {
+                      ...
+                  }
+              - pattern-inside: |-
+                  class $DECLARATION(...) {
+                      ...
+                      val $VIEW: $DECLARED_TYPE = $INITIAL
+                      ...
+                  }
+              - pattern-inside: |-
+                  class $DECLARATION(...) {
+                      ...
+                      var $VIEW: $DECLARED_TYPE = $INITIAL
+                      ...
+                  }
+              - pattern-inside: |-
+                  val $VIEW: $DECLARED_TYPE = $INITIAL
+                  ...
+              - pattern-inside: |-
+                  var $VIEW: $DECLARED_TYPE = $INITIAL
+                  ...
+            - metavariable-type:
+                metavariable: $VIEW
+                type: android.webkit.WebView
+          - *id096
+        - patterns:
+          - *id168
+          - *id098
+          - *id028
+          - *id029
+          - *id030
+          - *id031
+          - *id099
+          - *id100
+          - *id032
+          - *id101
+          - *id102
+          - *id103
+          - *id104
+          - *id105
+          - *id106
+          - *id107
+          - *id108
+          - *id109
+          - *id110
+          - *id111
+          - *id112
+          - *id113
+      - *id007
+      - *id008
+      - *id009
+      - *id010
+      - *id011
+    - patterns:
+      - pattern: $SETTINGS.apply($SETTINGS_LAMBDA)
+      - metavariable-regex:
+          metavariable: $SETTINGS_LAMBDA
+          regex: |-
+            (?xs)\A(?&WS)\{(?&WS)(?:(?&CONFIG_STMT)(?&WS);?(?&WS))*
+            (?:this(?&WS)\.(?&WS))?allowUniversalAccessFromFileURLs(?&WS)=(?&WS)true\b(?&WS);?(?&WS)
+            (?:(?&CONFIG_STMT)(?&WS);?(?&WS))*\}(?&WS)\z
+            (?(DEFINE)
+            (?<CONFIG_AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&CONFIG_AR)|[^{}()/"']++|/(?![/*]))*\))
+            (?<CONFIG_VALUE>(?&PL)|[-+]?[0-9]+(?:\.[0-9]+)?[fFdDlL]?|(?&QN)(?:(?&WS)(?&CONFIG_AR))?)
+            (?<CONFIG_STMT>(?&QN)(?&WS)(?:=(?&WS)(?&CONFIG_VALUE)|(?&CONFIG_AR)))
+            )(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - *id169
+      - *id007
+      - *id008
+      - *id009
+      - *id010
+      - *id011
+      - pattern-not-inside: |-
+          $...BEFORE
+          fun $APPLY_TYPE.apply(...) = $APPLY_BODY
+          $...AFTER
+      - pattern-not-inside: |-
+          $...BEFORE
+          fun $APPLY_TYPE.apply(...) { ... }
+          $...AFTER
+      - pattern-not-inside: |-
+          import $APPLY_MODULE.apply
+          ...
+      - pattern-not-inside: |-
+          import $APPLY_MODULE.$APPLY_FUNCTION as apply
+          ...
+      - pattern-not-inside: 'fun $APPLY_SCOPE(..., apply: $APPLY_CALLABLE, ...) { ... }'
+      - pattern-not-inside: |-
+          fun $LOCAL_SCOPE(...) {
+           ...
+           var allowUniversalAccessFromFileURLs = $INITIAL
+           ...
+          }
+      - pattern-not-inside: |-
+          fun $LOCAL_SCOPE(...) {
+           ...
+           val allowUniversalAccessFromFileURLs = $INITIAL
+           ...
+          }
+    - patterns:
+      - pattern: $VIEW.getSettings().setAllowUniversalAccessFromFileURLs(true)
+      - *id170
+      - *id007
+      - *id008
+      - *id009
+      - *id010
+      - *id011
+- id: android.authz.discarded-permission-denial-exception
+  languages: *id002
+  severity: WARNING
+  message: This permission-denial branch constructs and discards a SecurityException. Constructing an exception does not throw
+    it. Throw the exception or return a denial result before continuing the operation.
+  metadata:
+    category: security
+    subcategory: *id003
+    confidence: HIGH
+    technology: *id062
+    cwe:
+    - 'CWE-390: Detection of Error Condition Without Action'
+    masvs: *id004
+    scope: A whole discarded if followed by another statement. Its sole denial statement constructs a Java/Kotlin SecurityException
+      with no argument, a noninterpolated string literal, or an established String function parameter. Normal default imports,
+      grouping, comments, reversed comparisons and trailing commas are supported. Assigned, returned, thrown, property-getter,
+      computed-local and effectful arguments are excluded. Constructor aliases are outside demonstrated coverage. Bare default-name
+      fallback is excluded with competing explicit or wildcard imports; explicit resolved platform types/imports remain eligible.
+    references:
+    - https://hacktricks.wiki/en/mobile-pentesting/android-checklist.html
+    - https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-1/
+    - https://developer.android.com/reference/android/content/Context#checkCallingPermission(java.lang.String)
+    - https://kotlinlang.org/docs/exceptions.html
+    semgrep-version: 1.190.0
+    mapping-source: Custom mapping to OWASP MASVS; not an OWASP-endorsed rule.
+    analysis-limits: Single-file Semgrep CE source analysis. No complete cross-file type resolution, manifest reachability,
+      runtime behavior or interprocedural security-policy proof.
+  patterns:
+  - pattern-either:
+    - patterns:
+      - *id171
+      - *id172
+      - &id233
+        metavariable-regex:
+          metavariable: $STATEMENT
+          regex: |-
+            (?xs)\A(?&WS)if(?&WS)\((?&WS)(?:(?&QR)(?&WS)(?:!=|==)(?&WS)(?&QN)|(?&QN)(?&WS)(?:!=|==)(?&WS)(?&QR))(?&WS)\)(?&WS)\{(?&WS)(?&EX)(?&WS);?(?&WS)\}(?&WS)\z(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - &id234
+        pattern-either:
+        - pattern: if ($CONTEXT.checkCallingPermission($PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            { $FAILURE }
+        - pattern: if (android.content.pm.PackageManager.PERMISSION_GRANTED != $CONTEXT.checkCallingPermission($PERMISSION))
+            { $FAILURE }
+        - pattern: if ($CONTEXT.checkCallingPermission($PERMISSION) == android.content.pm.PackageManager.PERMISSION_DENIED)
+            { $FAILURE }
+        - pattern: if (android.content.pm.PackageManager.PERMISSION_DENIED == $CONTEXT.checkCallingPermission($PERMISSION))
+            { $FAILURE }
+        - pattern: if ($CONTEXT.checkCallingOrSelfPermission($PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            { $FAILURE }
+        - pattern: if (android.content.pm.PackageManager.PERMISSION_GRANTED != $CONTEXT.checkCallingOrSelfPermission($PERMISSION))
+            { $FAILURE }
+        - pattern: if ($CONTEXT.checkCallingOrSelfPermission($PERMISSION) == android.content.pm.PackageManager.PERMISSION_DENIED)
+            { $FAILURE }
+        - pattern: if (android.content.pm.PackageManager.PERMISSION_DENIED == $CONTEXT.checkCallingOrSelfPermission($PERMISSION))
+            { $FAILURE }
+      - *id006
+      - *id007
+      - *id008
+      - *id009
+      - *id010
+      - *id011
+      - &id235
+        metavariable-regex:
+          metavariable: $FAILURE
+          regex: |-
+            (?xs)\A(?&WS)(?&EX)(?&WS);?(?&WS)\z(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - *id173
+      - &id236
+        pattern-either:
+        - patterns:
+          - &id174
+            pattern-either:
+            - pattern: if ($CONTEXT.$CHECK($PERMISSION) != $STATUS_OWNER.$STATUS_CONSTANT) { $FAILURE }
+            - pattern: if ($STATUS_OWNER.$STATUS_CONSTANT != $CONTEXT.$CHECK($PERMISSION)) { $FAILURE }
+            - pattern: if ($CONTEXT.$CHECK($PERMISSION) == $STATUS_OWNER.$STATUS_CONSTANT) { $FAILURE }
+            - pattern: if ($STATUS_OWNER.$STATUS_CONSTANT == $CONTEXT.$CHECK($PERMISSION)) { $FAILURE }
+          - pattern-inside: |-
+              import android.content.pm.$STATUS_IMPORTED_OWNER
+              ...
+          - metavariable-regex:
+              metavariable: $STATUS_IMPORTED_OWNER
+              regex: ^PackageManager$
+          - &id175
+            metavariable-regex:
+              metavariable: $STATUS_CONSTANT
+              regex: ^(?:PERMISSION_GRANTED|PERMISSION_DENIED)$
+          - &id176
+            metavariable-comparison:
+              comparison: str($STATUS_OWNER) == str($STATUS_IMPORTED_OWNER)
+          - &id177
+            pattern-not-inside: |-
+              $...BEFORE
+              class $STATUS_IMPORTED_OWNER(...) {
+                  ...
+              }
+              $...AFTER
+          - &id178
+            pattern-not-inside: |-
+              $...BEFORE
+              object $STATUS_IMPORTED_OWNER {
+                  ...
+              }
+              $...AFTER
+          - &id179
+            pattern-not-inside: |-
+              $...BEFORE
+              object $STATUS_IMPORTED_OWNER { ... }
+              $...AFTER
+          - &id180
+            pattern-not-inside: |-
+              $...BEFORE
+              interface $STATUS_IMPORTED_OWNER {
+                  ...
+              }
+              $...AFTER
+          - &id181
+            pattern-not-inside: |-
+              $...BEFORE
+              typealias $STATUS_IMPORTED_OWNER = $SHADOW_TARGET
+              $...AFTER
+          - &id182
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $STATUS_IMPORTED_OWNER(...) = $SHADOW_BODY
+              $...AFTER
+          - &id183
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $STATUS_IMPORTED_OWNER(...) {
+                  ...
+              }
+              $...AFTER
+          - &id184
+            pattern-not-inside: |-
+              $...BEFORE
+              val $STATUS_IMPORTED_OWNER = $SHADOW_VALUE
+              $...AFTER
+          - &id185
+            pattern-not-inside: |-
+              $...BEFORE
+              var $STATUS_IMPORTED_OWNER = $SHADOW_VALUE
+              $...AFTER
+          - &id186
+            pattern-not-inside: 'fun $FACTORY_SCOPE(..., $STATUS_IMPORTED_OWNER: $FACTORY_TYPE, ...) { ... }'
+          - &id187
+            pattern-not-inside: 'fun $FACTORY_SCOPE(..., $STATUS_IMPORTED_OWNER: $FACTORY_TYPE, ...) = $BODY'
+          - &id188
+            pattern-not-inside: |-
+              class $FACTORY_SCOPE(..., val $STATUS_IMPORTED_OWNER: $FACTORY_TYPE, ...) {
+                  ...
+              }
+          - &id189
+            pattern-not-inside: |-
+              class $FACTORY_SCOPE(..., var $STATUS_IMPORTED_OWNER: $FACTORY_TYPE, ...) {
+                  ...
+              }
+        - patterns:
+          - *id174
+          - pattern-inside: |-
+              import android.content.pm.PackageManager as $STATUS_IMPORTED_OWNER
+              ...
+          - *id175
+          - *id176
+          - *id177
+          - *id178
+          - *id179
+          - *id180
+          - *id181
+          - *id182
+          - *id183
+          - *id184
+          - *id185
+          - *id186
+          - *id187
+          - *id188
+          - *id189
+        - patterns:
+          - &id190
+            pattern-either:
+            - pattern: if ($CONTEXT.$CHECK($PERMISSION) != $STATUS) { $FAILURE }
+            - pattern: if ($STATUS != $CONTEXT.$CHECK($PERMISSION)) { $FAILURE }
+            - pattern: if ($CONTEXT.$CHECK($PERMISSION) == $STATUS) { $FAILURE }
+            - pattern: if ($STATUS == $CONTEXT.$CHECK($PERMISSION)) { $FAILURE }
+          - pattern-inside: |-
+              import android.content.pm.PackageManager.$STATUS_VALUE
+              ...
+          - metavariable-regex:
+              metavariable: $STATUS_VALUE
+              regex: ^(?:PERMISSION_GRANTED|PERMISSION_DENIED)$
+          - &id191
+            metavariable-comparison:
+              comparison: str($STATUS) == str($STATUS_VALUE)
+          - &id192
+            pattern-not-inside: |-
+              $...BEFORE
+              class $STATUS_VALUE(...) {
+                  ...
+              }
+              $...AFTER
+          - &id193
+            pattern-not-inside: |-
+              $...BEFORE
+              object $STATUS_VALUE {
+                  ...
+              }
+              $...AFTER
+          - &id194
+            pattern-not-inside: |-
+              $...BEFORE
+              object $STATUS_VALUE { ... }
+              $...AFTER
+          - &id195
+            pattern-not-inside: |-
+              $...BEFORE
+              interface $STATUS_VALUE {
+                  ...
+              }
+              $...AFTER
+          - &id196
+            pattern-not-inside: |-
+              $...BEFORE
+              typealias $STATUS_VALUE = $SHADOW_TARGET
+              $...AFTER
+          - &id197
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $STATUS_VALUE(...) = $SHADOW_BODY
+              $...AFTER
+          - &id198
+            pattern-not-inside: |-
+              $...BEFORE
+              fun $STATUS_VALUE(...) {
+                  ...
+              }
+              $...AFTER
+          - &id199
+            pattern-not-inside: |-
+              $...BEFORE
+              val $STATUS_VALUE = $SHADOW_VALUE
+              $...AFTER
+          - &id200
+            pattern-not-inside: |-
+              $...BEFORE
+              var $STATUS_VALUE = $SHADOW_VALUE
+              $...AFTER
+          - &id201
+            pattern-not-inside: 'fun $FACTORY_SCOPE(..., $STATUS_VALUE: $FACTORY_TYPE, ...) { ... }'
+          - &id202
+            pattern-not-inside: 'fun $FACTORY_SCOPE(..., $STATUS_VALUE: $FACTORY_TYPE, ...) = $BODY'
+          - &id203
+            pattern-not-inside: |-
+              class $FACTORY_SCOPE(..., val $STATUS_VALUE: $FACTORY_TYPE, ...) {
+                  ...
+              }
+          - &id204
+            pattern-not-inside: |-
+              class $FACTORY_SCOPE(..., var $STATUS_VALUE: $FACTORY_TYPE, ...) {
+                  ...
+              }
+        - patterns:
+          - *id190
+          - pattern-inside: |-
+              import android.content.pm.PackageManager.$STATUS_CONSTANT as $STATUS_VALUE
+              ...
+          - *id175
+          - *id191
+          - *id192
+          - *id193
+          - *id194
+          - *id195
+          - *id196
+          - *id197
+          - *id198
+          - *id199
+          - *id200
+          - *id201
+          - *id202
+          - *id203
+          - *id204
+        - patterns:
+          - *id174
+          - *id175
+          - metavariable-comparison:
+              comparison: str($STATUS_OWNER) == "android.content.pm.PackageManager"
+          - *id028
+          - *id029
+          - *id030
+          - *id031
+          - *id099
+          - *id100
+          - *id032
+          - *id101
+          - *id102
+          - *id103
+          - *id104
+          - *id105
+          - *id106
+          - *id107
+          - *id108
+          - *id109
+          - *id110
+          - *id111
+          - *id112
+          - *id113
+      - &id237
+        pattern-either:
+        - pattern-either:
+          - pattern: if ($CONTEXT.$CHECK($PERMISSION) != $STATUS) { $DENIAL_CTOR() }
+          - pattern: if ($STATUS != $CONTEXT.$CHECK($PERMISSION)) { $DENIAL_CTOR() }
+          - pattern: if ($CONTEXT.$CHECK($PERMISSION) == $STATUS) { $DENIAL_CTOR() }
+          - pattern: if ($STATUS == $CONTEXT.$CHECK($PERMISSION)) { $DENIAL_CTOR() }
+        - patterns:
+          - &id205
+            pattern-either:
+            - pattern: if ($CONTEXT.$CHECK($PERMISSION) != $STATUS) { $DENIAL_CTOR($DENIAL_ARGUMENT) }
+            - pattern: if ($STATUS != $CONTEXT.$CHECK($PERMISSION)) { $DENIAL_CTOR($DENIAL_ARGUMENT) }
+            - pattern: if ($CONTEXT.$CHECK($PERMISSION) == $STATUS) { $DENIAL_CTOR($DENIAL_ARGUMENT) }
+            - pattern: if ($STATUS == $CONTEXT.$CHECK($PERMISSION)) { $DENIAL_CTOR($DENIAL_ARGUMENT) }
+          - metavariable-regex:
+              metavariable: $DENIAL_ARGUMENT
+              regex: |-
+                (?xs)\A(?&WS)(?&PL)(?&WS)\z(?(DEFINE)
+                (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+                (?<LC>//[^\r\n]*(?:\r?\n|\z))
+                (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+                (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+                (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+                (?<WS>(?:\s|(?&BC)|(?&LC))*)
+                (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+                (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+                (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+                (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+                (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+                (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+                (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+                (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+                (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+                )
+        - patterns:
+          - *id205
+          - metavariable-regex:
+              metavariable: $DENIAL_ARGUMENT
+              regex: |-
+                (?xs)\A(?&WS)(?&ID)(?&WS)\z(?(DEFINE)
+                (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+                (?<LC>//[^\r\n]*(?:\r?\n|\z))
+                (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+                (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+                (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+                (?<WS>(?:\s|(?&BC)|(?&LC))*)
+                (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+                (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+                (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+                (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+                (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+                (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+                (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+                (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+                (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+                )
+          - &id217
+            pattern-either:
+            - patterns:
+              - &id206
+                pattern-either:
+                - pattern-inside: 'fun $MESSAGE_FUNCTION(..., $DENIAL_ARGUMENT: $MESSAGE_TYPE, ...) { ... }'
+                - pattern-inside: 'fun $MESSAGE_FUNCTION(..., $DENIAL_ARGUMENT: $MESSAGE_TYPE, ...) = $BODY'
+              - metavariable-regex:
+                  metavariable: $MESSAGE_TYPE
+                  regex: |-
+                    (?xs)\A(?&WS)(?!(?:kotlin|java)\b)(?(DEFINE)
+                    (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+                    (?<LC>//[^\r\n]*(?:\r?\n|\z))
+                    (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+                    (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+                    (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+                    (?<WS>(?:\s|(?&BC)|(?&LC))*)
+                    (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+                    (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+                    (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+                    (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+                    (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+                    (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+                    (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+                    (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+                    (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+                    )
+            - patterns:
+              - *id206
+              - metavariable-regex:
+                  metavariable: $MESSAGE_TYPE
+                  regex: |-
+                    (?xs)\A(?&WS)kotlin\b(?(DEFINE)
+                    (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+                    (?<LC>//[^\r\n]*(?:\r?\n|\z))
+                    (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+                    (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+                    (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+                    (?<WS>(?:\s|(?&BC)|(?&LC))*)
+                    (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+                    (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+                    (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+                    (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+                    (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+                    (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+                    (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+                    (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+                    (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+                    )
+              - *id207
+              - *id208
+              - *id209
+              - *id210
+              - &id239
+                pattern-not-inside: |-
+                  $...BEFORE
+                  typealias kotlin = $SHADOW_TARGET
+                  $...AFTER
+              - &id240
+                pattern-not-inside: |-
+                  $...BEFORE
+                  fun kotlin(...) = $SHADOW_BODY
+                  $...AFTER
+              - *id211
+              - &id241
+                pattern-not-inside: |-
+                  $...BEFORE
+                  val kotlin = $SHADOW_VALUE
+                  $...AFTER
+              - &id242
+                pattern-not-inside: |-
+                  $...BEFORE
+                  var kotlin = $SHADOW_VALUE
+                  $...AFTER
+              - &id243
+                pattern-not-inside: 'fun $FACTORY_SCOPE(..., kotlin: $FACTORY_TYPE, ...) { ... }'
+              - &id244
+                pattern-not-inside: 'fun $FACTORY_SCOPE(..., kotlin: $FACTORY_TYPE, ...) = $BODY'
+              - &id245
+                pattern-not-inside: |-
+                  class $FACTORY_SCOPE(..., val kotlin: $FACTORY_TYPE, ...) {
+                      ...
+                  }
+              - &id246
+                pattern-not-inside: |-
+                  class $FACTORY_SCOPE(..., var kotlin: $FACTORY_TYPE, ...) {
+                      ...
+                  }
+              - &id247
+                pattern-not-inside: |-
+                  class $NAMESPACE_SCOPE(...) {
+                      ...
+                      object kotlin {
+                          ...
+                      }
+                      ...
+                  }
+              - &id248
+                pattern-not-inside: |-
+                  class $NAMESPACE_SCOPE(...) {
+                      ...
+                      object kotlin { ... }
+                      ...
+                  }
+              - &id249
+                pattern-not-inside: |-
+                  class $NAMESPACE_SCOPE(...) {
+                      ...
+                      class kotlin(...) {
+                          ...
+                      }
+                      ...
+                  }
+              - &id250
+                pattern-not-inside: |-
+                  object $NAMESPACE_SCOPE {
+                      ...
+                      object kotlin {
+                          ...
+                      }
+                      ...
+                  }
+              - &id251
+                pattern-not-inside: |-
+                  object $NAMESPACE_SCOPE {
+                      ...
+                      object kotlin { ... }
+                      ...
+                  }
+              - &id252
+                pattern-not-inside: |-
+                  object $NAMESPACE_SCOPE {
+                      ...
+                      class kotlin(...) {
+                          ...
+                      }
+                      ...
+                  }
+              - &id253
+                pattern-not-inside: 'fun $NAMESPACE_FUNCTION(..., kotlin: $NAMESPACE_TYPE, ...) = $BODY'
+            - patterns:
+              - *id206
+              - metavariable-regex:
+                  metavariable: $MESSAGE_TYPE
+                  regex: |-
+                    (?xs)\A(?&WS)java\b(?(DEFINE)
+                    (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+                    (?<LC>//[^\r\n]*(?:\r?\n|\z))
+                    (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+                    (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+                    (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+                    (?<WS>(?:\s|(?&BC)|(?&LC))*)
+                    (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+                    (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+                    (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+                    (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+                    (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+                    (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+                    (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+                    (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+                    (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+                    )
+              - *id212
+              - *id213
+              - *id214
+              - *id215
+              - &id218
+                pattern-not-inside: |-
+                  $...BEFORE
+                  typealias java = $SHADOW_TARGET
+                  $...AFTER
+              - &id219
+                pattern-not-inside: |-
+                  $...BEFORE
+                  fun java(...) = $SHADOW_BODY
+                  $...AFTER
+              - *id216
+              - &id220
+                pattern-not-inside: |-
+                  $...BEFORE
+                  val java = $SHADOW_VALUE
+                  $...AFTER
+              - &id221
+                pattern-not-inside: |-
+                  $...BEFORE
+                  var java = $SHADOW_VALUE
+                  $...AFTER
+              - &id222
+                pattern-not-inside: 'fun $FACTORY_SCOPE(..., java: $FACTORY_TYPE, ...) { ... }'
+              - &id223
+                pattern-not-inside: 'fun $FACTORY_SCOPE(..., java: $FACTORY_TYPE, ...) = $BODY'
+              - &id224
+                pattern-not-inside: |-
+                  class $FACTORY_SCOPE(..., val java: $FACTORY_TYPE, ...) {
+                      ...
+                  }
+              - &id225
+                pattern-not-inside: |-
+                  class $FACTORY_SCOPE(..., var java: $FACTORY_TYPE, ...) {
+                      ...
+                  }
+              - &id226
+                pattern-not-inside: |-
+                  class $NAMESPACE_SCOPE(...) {
+                      ...
+                      object java {
+                          ...
+                      }
+                      ...
+                  }
+              - &id227
+                pattern-not-inside: |-
+                  class $NAMESPACE_SCOPE(...) {
+                      ...
+                      object java { ... }
+                      ...
+                  }
+              - &id228
+                pattern-not-inside: |-
+                  class $NAMESPACE_SCOPE(...) {
+                      ...
+                      class java(...) {
+                          ...
+                      }
+                      ...
+                  }
+              - &id229
+                pattern-not-inside: |-
+                  object $NAMESPACE_SCOPE {
+                      ...
+                      object java {
+                          ...
+                      }
+                      ...
+                  }
+              - &id230
+                pattern-not-inside: |-
+                  object $NAMESPACE_SCOPE {
+                      ...
+                      object java { ... }
+                      ...
+                  }
+              - &id231
+                pattern-not-inside: |-
+                  object $NAMESPACE_SCOPE {
+                      ...
+                      class java(...) {
+                          ...
+                      }
+                      ...
+                  }
+              - &id232
+                pattern-not-inside: 'fun $NAMESPACE_FUNCTION(..., java: $NAMESPACE_TYPE, ...) = $BODY'
+          - pattern-either:
+            - patterns:
+              - *id205
+              - metavariable-type:
+                  metavariable: $DENIAL_ARGUMENT
+                  type: kotlin.String
+            - patterns:
+              - *id205
+              - metavariable-type:
+                  metavariable: $DENIAL_ARGUMENT
+                  type: java.lang.String
+            - patterns:
+              - *id205
+              - *id217
+              - metavariable-regex:
+                  metavariable: $MESSAGE_TYPE
+                  regex: (?i)^string$
+              - metavariable-type:
+                  metavariable: $DENIAL_ARGUMENT
+                  type: String
+              - pattern-not-inside: |-
+                  import $EXCEPTION_MODULE.String
+                  ...
+              - pattern-not-inside: |-
+                  import $EXCEPTION_MODULE.$EXCEPTION_MEMBER as String
+                  ...
+              - &id268
+                pattern-not-inside: |-
+                  import $EXCEPTION_MODULE.*
+                  ...
+              - pattern-not-inside: |-
+                  $...BEFORE
+                  class String(...) {
+                      ...
+                  }
+                  $...AFTER
+              - pattern-not-inside: |-
+                  $...BEFORE
+                  object String {
+                      ...
+                  }
+                  $...AFTER
+              - pattern-not-inside: |-
+                  $...BEFORE
+                  object String { ... }
+                  $...AFTER
+              - pattern-not-inside: |-
+                  $...BEFORE
+                  interface String {
+                      ...
+                  }
+                  $...AFTER
+              - pattern-not-inside: |-
+                  $...BEFORE
+                  typealias String = $SHADOW_TARGET
+                  $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              class $MESSAGE_TYPE(...) {
+                  ...
+              }
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              object $MESSAGE_TYPE {
+                  ...
+              }
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              object $MESSAGE_TYPE { ... }
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              interface $MESSAGE_TYPE {
+                  ...
+              }
+              $...AFTER
+          - pattern-not-inside: |-
+              $...BEFORE
+              typealias $MESSAGE_TYPE = $SHADOW_TARGET
+              $...AFTER
+      - metavariable-regex:
+          metavariable: $FAILURE
+          regex: |-
+            (?xs)\A(?&WS)(?:\((?&WS))*java(?&WS)\.(?&WS)lang(?&WS)\.SecurityException\b(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - &id238
+        metavariable-pattern:
+          metavariable: $FAILURE
+          pattern-either:
+          - pattern: java.lang.SecurityException(...)
+          - pattern: kotlin.SecurityException(...)
+      - *id212
+      - *id213
+      - *id214
+      - *id215
+      - *id218
+      - *id219
+      - *id216
+      - *id220
+      - *id221
+      - *id222
+      - *id223
+      - *id224
+      - *id225
+      - *id226
+      - *id227
+      - *id228
+      - *id229
+      - *id230
+      - *id231
+      - *id232
+    - patterns:
+      - *id171
+      - *id172
+      - *id233
+      - *id234
+      - *id006
+      - *id007
+      - *id008
+      - *id009
+      - *id010
+      - *id011
+      - *id235
+      - *id173
+      - *id236
+      - *id237
+      - metavariable-regex:
+          metavariable: $FAILURE
+          regex: |-
+            (?xs)\A(?&WS)(?:\((?&WS))*kotlin(?&WS)\.SecurityException\b(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - *id238
+      - *id207
+      - *id208
+      - *id209
+      - *id210
+      - *id239
+      - *id240
+      - *id211
+      - *id241
+      - *id242
+      - *id243
+      - *id244
+      - *id245
+      - *id246
+      - *id247
+      - *id248
+      - *id249
+      - *id250
+      - *id251
+      - *id252
+      - *id253
+    - patterns:
+      - *id171
+      - *id172
+      - *id233
+      - *id234
+      - *id006
+      - *id007
+      - *id008
+      - *id009
+      - *id010
+      - *id011
+      - *id235
+      - *id173
+      - *id236
+      - *id237
+      - &id254
+        metavariable-regex:
+          metavariable: $FAILURE
+          regex: |-
+            (?xs)\A(?&WS)(?:\((?&WS))*SecurityException\b(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - &id255
+        pattern-not-inside: |-
+          $...BEFORE
+          class SecurityException(...) {
+              ...
+          }
+          $...AFTER
+      - &id256
+        pattern-not-inside: |-
+          $...BEFORE
+          object SecurityException {
+              ...
+          }
+          $...AFTER
+      - &id257
+        pattern-not-inside: |-
+          $...BEFORE
+          object SecurityException { ... }
+          $...AFTER
+      - &id258
+        pattern-not-inside: |-
+          $...BEFORE
+          interface SecurityException {
+              ...
+          }
+          $...AFTER
+      - &id259
+        pattern-not-inside: |-
+          $...BEFORE
+          typealias SecurityException = $SHADOW_TARGET
+          $...AFTER
+      - &id260
+        pattern-not-inside: |-
+          $...BEFORE
+          fun SecurityException(...) = $SHADOW_BODY
+          $...AFTER
+      - &id261
+        pattern-not-inside: |-
+          $...BEFORE
+          fun SecurityException(...) {
+              ...
+          }
+          $...AFTER
+      - &id262
+        pattern-not-inside: |-
+          $...BEFORE
+          val SecurityException = $SHADOW_VALUE
+          $...AFTER
+      - &id263
+        pattern-not-inside: |-
+          $...BEFORE
+          var SecurityException = $SHADOW_VALUE
+          $...AFTER
+      - &id264
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., SecurityException: $FACTORY_TYPE, ...) { ... }'
+      - &id265
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., SecurityException: $FACTORY_TYPE, ...) = $BODY'
+      - &id266
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., val SecurityException: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - &id267
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., var SecurityException: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - *id238
+    - patterns:
+      - *id171
+      - *id172
+      - *id233
+      - *id234
+      - *id006
+      - *id007
+      - *id008
+      - *id009
+      - *id010
+      - *id011
+      - *id235
+      - *id173
+      - *id236
+      - *id237
+      - *id254
+      - *id255
+      - *id256
+      - *id257
+      - *id258
+      - *id259
+      - *id260
+      - *id261
+      - *id262
+      - *id263
+      - *id264
+      - *id265
+      - *id266
+      - *id267
+      - metavariable-pattern:
+          metavariable: $FAILURE
+          pattern: SecurityException(...)
+      - &id275
+        pattern-not-inside: |-
+          import $EXCEPTION_MODULE.SecurityException
+          ...
+      - &id276
+        pattern-not-inside: |-
+          import $EXCEPTION_MODULE.$EXCEPTION_MEMBER as SecurityException
+          ...
+      - *id268
+- id: android.authz.permission-denial-returned-as-granted
+  languages: *id002
+  severity: WARNING
+  message: The permission check's SecurityException is converted to PERMISSION_GRANTED, the same status returned on success.
+    A caller using this result cannot distinguish denial. Return PERMISSION_DENIED or propagate the exception.
+  metadata:
+    category: security
+    subcategory: *id003
+    confidence: HIGH
+    technology: *id062
+    cwe:
+    - 'CWE-636: Not Failing Securely (''Failing Open'')'
+    masvs: *id004
+    scope: Directly returned enforcement-then-GRANTED try expressions, explicit returned statuses and expression-bodied helpers
+      with a sole GRANTED SecurityException catch. Normal default/explicit imports and aliases are supported in tested forms.
+      Logging-only finally blocks are allowed; explicit exits and unconditional same-permission Context enforcement in finally
+      are excluded. Assigned/discarded results, alternate authorization, broad catches and extension receiver inference are
+      outside demonstrated coverage. Bare default-name fallback is excluded with competing explicit or wildcard imports; explicit
+      resolved platform types/imports remain eligible.
+    references:
+    - https://hacktricks.wiki/en/mobile-pentesting/android-checklist.html
+    - https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-1/
+    - https://developer.android.com/reference/android/content/Context#enforceCallingPermission(java.lang.String,java.lang.String)
+    semgrep-version: 1.190.0
+    mapping-source: Custom mapping to OWASP MASVS; not an OWASP-endorsed rule.
+    analysis-limits: Single-file Semgrep CE source analysis. No complete cross-file type resolution, manifest reachability,
+      runtime behavior or interprocedural security-policy proof.
+  patterns:
+  - pattern-either:
+    - pattern-regex: (?s)\A.*\benforceCallingPermission\b.*\z
+    - *id269
+  - pattern-either:
+    - patterns:
+      - &id271
+        pattern: $RESULT
+      - &id272
+        metavariable-regex:
+          metavariable: $RESULT
+          regex: |-
+            (?xs)\A(?&WS)return(?&WS)(?:\((?&WS))*try\b(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - pattern-either:
+        - pattern: |-
+            return try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: java.lang.SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED }
+        - pattern: |-
+            return try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: kotlin.SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED }
+        - pattern: |-
+            return try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: java.lang.SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED } finally { ... }
+        - pattern: |-
+            return try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: kotlin.SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED } finally { ... }
+      - &id270
+        metavariable-regex:
+          metavariable: $ENFORCE
+          regex: ^enforceCalling(?:OrSelf)?Permission$
+    - patterns:
+      - pattern-either:
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: java.lang.SecurityException) { return android.content.pm.PackageManager.PERMISSION_GRANTED }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: kotlin.SecurityException) { return android.content.pm.PackageManager.PERMISSION_GRANTED }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: java.lang.SecurityException) { return android.content.pm.PackageManager.PERMISSION_GRANTED } finally { ... }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: kotlin.SecurityException) { return android.content.pm.PackageManager.PERMISSION_GRANTED } finally { ... }
+      - *id270
+    - patterns:
+      - pattern-either:
+        - pattern: |-
+            fun $FUNC(...) = try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: java.lang.SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED }
+        - pattern: |-
+            fun $FUNC(...) = try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: kotlin.SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED }
+        - pattern: |-
+            fun $FUNC(...) = try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: java.lang.SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED } finally { ... }
+        - pattern: |-
+            fun $FUNC(...) = try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: kotlin.SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED } finally { ... }
+      - *id270
+    - patterns:
+      - *id271
+      - *id272
+      - pattern-either:
+        - &id273
+          pattern: |-
+            return try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED }
+        - *id273
+        - &id274
+          pattern: |-
+            return try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED } finally { ... }
+        - *id274
+      - *id270
+      - *id275
+      - *id276
+      - *id268
+    - patterns:
+      - pattern-either:
+        - &id277
+          pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: SecurityException) { return android.content.pm.PackageManager.PERMISSION_GRANTED }
+        - *id277
+        - &id278
+          pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: SecurityException) { return android.content.pm.PackageManager.PERMISSION_GRANTED } finally { ... }
+        - *id278
+      - *id270
+      - *id275
+      - *id276
+      - *id268
+    - patterns:
+      - pattern-either:
+        - &id279
+          pattern: |-
+            fun $FUNC(...) = try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED }
+        - *id279
+        - &id280
+          pattern: |-
+            fun $FUNC(...) = try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            } catch ($DENIAL: SecurityException) { android.content.pm.PackageManager.PERMISSION_GRANTED } finally { ... }
+        - *id280
+      - *id270
+      - *id275
+      - *id276
+      - *id268
+  - *id006
+  - *id007
+  - *id008
+  - *id009
+  - *id010
+  - *id011
+  - pattern-either:
+    - patterns:
+      - &id281
+        pattern-either:
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                $SUCCESS_STATUS
+            } catch ($DENIAL: $CAUGHT_TYPE) { $DENIAL_STATUS }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                $SUCCESS_STATUS
+            } catch ($DENIAL: $CAUGHT_TYPE) { $DENIAL_STATUS } finally { ... }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return $SUCCESS_STATUS
+            } catch ($DENIAL: $CAUGHT_TYPE) { return $DENIAL_STATUS }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return $SUCCESS_STATUS
+            } catch ($DENIAL: $CAUGHT_TYPE) { return $DENIAL_STATUS } finally { ... }
+      - metavariable-regex:
+          metavariable: $CAUGHT_TYPE
+          regex: |-
+            (?xs)\A(?&WS)(?!(?:java|kotlin)\b)(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+    - patterns:
+      - *id281
+      - metavariable-regex:
+          metavariable: $CAUGHT_TYPE
+          regex: |-
+            (?xs)\A(?&WS)java\b(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - *id212
+      - *id213
+      - *id214
+      - *id215
+      - *id218
+      - *id219
+      - *id216
+      - *id220
+      - *id221
+      - *id222
+      - *id223
+      - *id224
+      - *id225
+      - *id226
+      - *id227
+      - *id228
+      - *id229
+      - *id230
+      - *id231
+      - *id232
+    - patterns:
+      - *id281
+      - metavariable-regex:
+          metavariable: $CAUGHT_TYPE
+          regex: |-
+            (?xs)\A(?&WS)kotlin\b(?(DEFINE)
+            (?<BC>/\*(?:(?&BC)|[^*/]++|/(?!\*)|\*(?!/))*\*/)
+            (?<LC>//[^\r\n]*(?:\r?\n|\z))
+            (?<ST>(?>"""(?:(?!""").)*"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))
+            (?<BR>\{(?:(?&BR)|(?&BC)|(?&LC)|(?&ST)|[^{}"'/]++|/(?![/*]))*\})
+            (?<TK>(?>(?&BR)|(?&BC)|(?&LC)|(?&ST)|`[^`\r\n]+`|[^{}"'/`]|/(?![/*])))
+            (?<WS>(?:\s|(?&BC)|(?&LC))*)
+            (?<ID>`[^`\r\n]+`|[A-Za-z_][A-Za-z0-9_]*)
+            (?<QN>(?&ID)(?:(?&WS)\.(?&WS)(?&ID))*)
+            (?<RC>(?&QN)|\((?&WS)(?&RC)(?&WS)\))
+            (?<AR>\((?:(?&BC)|(?&LC)|(?&ST)|(?&AR)|[^()/"']++|/(?![/*]))*\))
+            (?<PL>(?>"""(?:(?!""")[^$])*"""|"(?:\\.|[^"\\$])*"))
+            (?<CX>(?:(?:java(?&WS)\.(?&WS)lang|kotlin)(?&WS)\.(?&WS))?SecurityException(?&WS)\((?&WS)(?:(?&PL)|(?&ID))?(?&WS),?(?&WS)\))
+            (?<EX>(?&CX)|\((?&WS)(?&EX)(?&WS)\))
+            (?<QR>(?&RC)(?&WS)\.(?&WS)checkCalling(?:OrSelf)?Permission(?&WS)(?&AR))
+            (?<OR>(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\))(?:(?&WS)or(?&WS)(?:(?&QN)|\((?&WS)(?&OR)(?&WS)\)))*)
+            )
+      - *id207
+      - *id208
+      - *id209
+      - *id210
+      - *id239
+      - *id240
+      - *id211
+      - *id241
+      - *id242
+      - *id243
+      - *id244
+      - *id245
+      - *id246
+      - *id247
+      - *id248
+      - *id249
+      - *id250
+      - *id251
+      - *id252
+      - *id253
+  - pattern-not-inside: |-
+      $...BEFORE
+      class $CAUGHT_TYPE(...) {
+          ...
+      }
+      $...AFTER
+  - pattern-not-inside: |-
+      $...BEFORE
+      object $CAUGHT_TYPE {
+          ...
+      }
+      $...AFTER
+  - pattern-not-inside: |-
+      $...BEFORE
+      object $CAUGHT_TYPE { ... }
+      $...AFTER
+  - pattern-not-inside: |-
+      $...BEFORE
+      interface $CAUGHT_TYPE {
+          ...
+      }
+      $...AFTER
+  - pattern-not-inside: |-
+      $...BEFORE
+      typealias $CAUGHT_TYPE = $SHADOW_TARGET
+      $...AFTER
+  - pattern-either:
+    - patterns:
+      - &id282
+        pattern-either:
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                $SUCCESS_OWNER.$SUCCESS_CONSTANT
+            } catch ($DENIAL: $CAUGHT_TYPE) { $DENIAL_STATUS }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                $SUCCESS_OWNER.$SUCCESS_CONSTANT
+            } catch ($DENIAL: $CAUGHT_TYPE) { $DENIAL_STATUS } finally { ... }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return $SUCCESS_OWNER.$SUCCESS_CONSTANT
+            } catch ($DENIAL: $CAUGHT_TYPE) { return $DENIAL_STATUS }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return $SUCCESS_OWNER.$SUCCESS_CONSTANT
+            } catch ($DENIAL: $CAUGHT_TYPE) { return $DENIAL_STATUS } finally { ... }
+      - pattern-inside: |-
+          import android.content.pm.$SUCCESS_IMPORTED_OWNER
+          ...
+      - metavariable-regex:
+          metavariable: $SUCCESS_IMPORTED_OWNER
+          regex: ^PackageManager$
+      - &id283
+        metavariable-regex:
+          metavariable: $SUCCESS_CONSTANT
+          regex: ^(?:PERMISSION_GRANTED)$
+      - &id284
+        metavariable-comparison:
+          comparison: str($SUCCESS_OWNER) == str($SUCCESS_IMPORTED_OWNER)
+      - &id285
+        pattern-not-inside: |-
+          $...BEFORE
+          class $SUCCESS_IMPORTED_OWNER(...) {
+              ...
+          }
+          $...AFTER
+      - &id286
+        pattern-not-inside: |-
+          $...BEFORE
+          object $SUCCESS_IMPORTED_OWNER {
+              ...
+          }
+          $...AFTER
+      - &id287
+        pattern-not-inside: |-
+          $...BEFORE
+          object $SUCCESS_IMPORTED_OWNER { ... }
+          $...AFTER
+      - &id288
+        pattern-not-inside: |-
+          $...BEFORE
+          interface $SUCCESS_IMPORTED_OWNER {
+              ...
+          }
+          $...AFTER
+      - &id289
+        pattern-not-inside: |-
+          $...BEFORE
+          typealias $SUCCESS_IMPORTED_OWNER = $SHADOW_TARGET
+          $...AFTER
+      - &id290
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $SUCCESS_IMPORTED_OWNER(...) = $SHADOW_BODY
+          $...AFTER
+      - &id291
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $SUCCESS_IMPORTED_OWNER(...) {
+              ...
+          }
+          $...AFTER
+      - &id292
+        pattern-not-inside: |-
+          $...BEFORE
+          val $SUCCESS_IMPORTED_OWNER = $SHADOW_VALUE
+          $...AFTER
+      - &id293
+        pattern-not-inside: |-
+          $...BEFORE
+          var $SUCCESS_IMPORTED_OWNER = $SHADOW_VALUE
+          $...AFTER
+      - &id294
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., $SUCCESS_IMPORTED_OWNER: $FACTORY_TYPE, ...) { ... }'
+      - &id295
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., $SUCCESS_IMPORTED_OWNER: $FACTORY_TYPE, ...) = $BODY'
+      - &id296
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., val $SUCCESS_IMPORTED_OWNER: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - &id297
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., var $SUCCESS_IMPORTED_OWNER: $FACTORY_TYPE, ...) {
+              ...
+          }
+    - patterns:
+      - *id282
+      - pattern-inside: |-
+          import android.content.pm.PackageManager as $SUCCESS_IMPORTED_OWNER
+          ...
+      - *id283
+      - *id284
+      - *id285
+      - *id286
+      - *id287
+      - *id288
+      - *id289
+      - *id290
+      - *id291
+      - *id292
+      - *id293
+      - *id294
+      - *id295
+      - *id296
+      - *id297
+    - patterns:
+      - *id281
+      - pattern-inside: |-
+          import android.content.pm.PackageManager.$SUCCESS_VALUE
+          ...
+      - metavariable-regex:
+          metavariable: $SUCCESS_VALUE
+          regex: ^(?:PERMISSION_GRANTED)$
+      - &id298
+        metavariable-comparison:
+          comparison: str($SUCCESS_STATUS) == str($SUCCESS_VALUE)
+      - &id299
+        pattern-not-inside: |-
+          $...BEFORE
+          class $SUCCESS_VALUE(...) {
+              ...
+          }
+          $...AFTER
+      - &id300
+        pattern-not-inside: |-
+          $...BEFORE
+          object $SUCCESS_VALUE {
+              ...
+          }
+          $...AFTER
+      - &id301
+        pattern-not-inside: |-
+          $...BEFORE
+          object $SUCCESS_VALUE { ... }
+          $...AFTER
+      - &id302
+        pattern-not-inside: |-
+          $...BEFORE
+          interface $SUCCESS_VALUE {
+              ...
+          }
+          $...AFTER
+      - &id303
+        pattern-not-inside: |-
+          $...BEFORE
+          typealias $SUCCESS_VALUE = $SHADOW_TARGET
+          $...AFTER
+      - &id304
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $SUCCESS_VALUE(...) = $SHADOW_BODY
+          $...AFTER
+      - &id305
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $SUCCESS_VALUE(...) {
+              ...
+          }
+          $...AFTER
+      - &id306
+        pattern-not-inside: |-
+          $...BEFORE
+          val $SUCCESS_VALUE = $SHADOW_VALUE
+          $...AFTER
+      - &id307
+        pattern-not-inside: |-
+          $...BEFORE
+          var $SUCCESS_VALUE = $SHADOW_VALUE
+          $...AFTER
+      - &id308
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., $SUCCESS_VALUE: $FACTORY_TYPE, ...) { ... }'
+      - &id309
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., $SUCCESS_VALUE: $FACTORY_TYPE, ...) = $BODY'
+      - &id310
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., val $SUCCESS_VALUE: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - &id311
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., var $SUCCESS_VALUE: $FACTORY_TYPE, ...) {
+              ...
+          }
+    - patterns:
+      - *id281
+      - pattern-inside: |-
+          import android.content.pm.PackageManager.$SUCCESS_CONSTANT as $SUCCESS_VALUE
+          ...
+      - *id283
+      - *id298
+      - *id299
+      - *id300
+      - *id301
+      - *id302
+      - *id303
+      - *id304
+      - *id305
+      - *id306
+      - *id307
+      - *id308
+      - *id309
+      - *id310
+      - *id311
+    - patterns:
+      - *id282
+      - *id283
+      - metavariable-comparison:
+          comparison: str($SUCCESS_OWNER) == "android.content.pm.PackageManager"
+      - *id028
+      - *id029
+      - *id030
+      - *id031
+      - *id099
+      - *id100
+      - *id032
+      - *id101
+      - *id102
+      - *id103
+      - *id104
+      - *id105
+      - *id106
+      - *id107
+      - *id108
+      - *id109
+      - *id110
+      - *id111
+      - *id112
+      - *id113
+  - pattern-either:
+    - patterns:
+      - &id312
+        pattern-either:
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                $SUCCESS_STATUS
+            } catch ($DENIAL: $CAUGHT_TYPE) { $DENIAL_OWNER.$DENIAL_CONSTANT }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                $SUCCESS_STATUS
+            } catch ($DENIAL: $CAUGHT_TYPE) { $DENIAL_OWNER.$DENIAL_CONSTANT } finally { ... }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return $SUCCESS_STATUS
+            } catch ($DENIAL: $CAUGHT_TYPE) { return $DENIAL_OWNER.$DENIAL_CONSTANT }
+        - pattern: |-
+            try {
+                $CONTEXT.$ENFORCE($PERMISSION, $MESSAGE)
+                return $SUCCESS_STATUS
+            } catch ($DENIAL: $CAUGHT_TYPE) { return $DENIAL_OWNER.$DENIAL_CONSTANT } finally { ... }
+      - pattern-inside: |-
+          import android.content.pm.$DENIAL_IMPORTED_OWNER
+          ...
+      - metavariable-regex:
+          metavariable: $DENIAL_IMPORTED_OWNER
+          regex: ^PackageManager$
+      - &id313
+        metavariable-regex:
+          metavariable: $DENIAL_CONSTANT
+          regex: ^(?:PERMISSION_GRANTED)$
+      - &id314
+        metavariable-comparison:
+          comparison: str($DENIAL_OWNER) == str($DENIAL_IMPORTED_OWNER)
+      - &id315
+        pattern-not-inside: |-
+          $...BEFORE
+          class $DENIAL_IMPORTED_OWNER(...) {
+              ...
+          }
+          $...AFTER
+      - &id316
+        pattern-not-inside: |-
+          $...BEFORE
+          object $DENIAL_IMPORTED_OWNER {
+              ...
+          }
+          $...AFTER
+      - &id317
+        pattern-not-inside: |-
+          $...BEFORE
+          object $DENIAL_IMPORTED_OWNER { ... }
+          $...AFTER
+      - &id318
+        pattern-not-inside: |-
+          $...BEFORE
+          interface $DENIAL_IMPORTED_OWNER {
+              ...
+          }
+          $...AFTER
+      - &id319
+        pattern-not-inside: |-
+          $...BEFORE
+          typealias $DENIAL_IMPORTED_OWNER = $SHADOW_TARGET
+          $...AFTER
+      - &id320
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $DENIAL_IMPORTED_OWNER(...) = $SHADOW_BODY
+          $...AFTER
+      - &id321
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $DENIAL_IMPORTED_OWNER(...) {
+              ...
+          }
+          $...AFTER
+      - &id322
+        pattern-not-inside: |-
+          $...BEFORE
+          val $DENIAL_IMPORTED_OWNER = $SHADOW_VALUE
+          $...AFTER
+      - &id323
+        pattern-not-inside: |-
+          $...BEFORE
+          var $DENIAL_IMPORTED_OWNER = $SHADOW_VALUE
+          $...AFTER
+      - &id324
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., $DENIAL_IMPORTED_OWNER: $FACTORY_TYPE, ...) { ... }'
+      - &id325
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., $DENIAL_IMPORTED_OWNER: $FACTORY_TYPE, ...) = $BODY'
+      - &id326
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., val $DENIAL_IMPORTED_OWNER: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - &id327
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., var $DENIAL_IMPORTED_OWNER: $FACTORY_TYPE, ...) {
+              ...
+          }
+    - patterns:
+      - *id312
+      - pattern-inside: |-
+          import android.content.pm.PackageManager as $DENIAL_IMPORTED_OWNER
+          ...
+      - *id313
+      - *id314
+      - *id315
+      - *id316
+      - *id317
+      - *id318
+      - *id319
+      - *id320
+      - *id321
+      - *id322
+      - *id323
+      - *id324
+      - *id325
+      - *id326
+      - *id327
+    - patterns:
+      - *id281
+      - pattern-inside: |-
+          import android.content.pm.PackageManager.$DENIAL_VALUE
+          ...
+      - metavariable-regex:
+          metavariable: $DENIAL_VALUE
+          regex: ^(?:PERMISSION_GRANTED)$
+      - &id328
+        metavariable-comparison:
+          comparison: str($DENIAL_STATUS) == str($DENIAL_VALUE)
+      - &id329
+        pattern-not-inside: |-
+          $...BEFORE
+          class $DENIAL_VALUE(...) {
+              ...
+          }
+          $...AFTER
+      - &id330
+        pattern-not-inside: |-
+          $...BEFORE
+          object $DENIAL_VALUE {
+              ...
+          }
+          $...AFTER
+      - &id331
+        pattern-not-inside: |-
+          $...BEFORE
+          object $DENIAL_VALUE { ... }
+          $...AFTER
+      - &id332
+        pattern-not-inside: |-
+          $...BEFORE
+          interface $DENIAL_VALUE {
+              ...
+          }
+          $...AFTER
+      - &id333
+        pattern-not-inside: |-
+          $...BEFORE
+          typealias $DENIAL_VALUE = $SHADOW_TARGET
+          $...AFTER
+      - &id334
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $DENIAL_VALUE(...) = $SHADOW_BODY
+          $...AFTER
+      - &id335
+        pattern-not-inside: |-
+          $...BEFORE
+          fun $DENIAL_VALUE(...) {
+              ...
+          }
+          $...AFTER
+      - &id336
+        pattern-not-inside: |-
+          $...BEFORE
+          val $DENIAL_VALUE = $SHADOW_VALUE
+          $...AFTER
+      - &id337
+        pattern-not-inside: |-
+          $...BEFORE
+          var $DENIAL_VALUE = $SHADOW_VALUE
+          $...AFTER
+      - &id338
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., $DENIAL_VALUE: $FACTORY_TYPE, ...) { ... }'
+      - &id339
+        pattern-not-inside: 'fun $FACTORY_SCOPE(..., $DENIAL_VALUE: $FACTORY_TYPE, ...) = $BODY'
+      - &id340
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., val $DENIAL_VALUE: $FACTORY_TYPE, ...) {
+              ...
+          }
+      - &id341
+        pattern-not-inside: |-
+          class $FACTORY_SCOPE(..., var $DENIAL_VALUE: $FACTORY_TYPE, ...) {
+              ...
+          }
+    - patterns:
+      - *id281
+      - pattern-inside: |-
+          import android.content.pm.PackageManager.$DENIAL_CONSTANT as $DENIAL_VALUE
+          ...
+      - *id313
+      - *id328
+      - *id329
+      - *id330
+      - *id331
+      - *id332
+      - *id333
+      - *id334
+      - *id335
+      - *id336
+      - *id337
+      - *id338
+      - *id339
+      - *id340
+      - *id341
+    - patterns:
+      - *id312
+      - *id313
+      - metavariable-comparison:
+          comparison: str($DENIAL_OWNER) == "android.content.pm.PackageManager"
+      - *id028
+      - *id029
+      - *id030
+      - *id031
+      - *id099
+      - *id100
+      - *id032
+      - *id101
+      - *id102
+      - *id103
+      - *id104
+      - *id105
+      - *id106
+      - *id107
+      - *id108
+      - *id109
+      - *id110
+      - *id111
+      - *id112
+      - *id113
+  - pattern-not-inside: |-
+      try { ... } finally {
+          ...
+          return $VALUE
+          ...
+      }
+  - pattern-not-inside: |-
+      try { ... } finally {
+          ...
+          throw $VALUE
+          ...
+      }
+  - pattern-not-inside: |-
+      try { ... } finally {
+          ...
+          $CONTEXT.enforceCallingPermission($PERMISSION, ...)
+          ...
+      }
+  - pattern-not-inside: |-
+      try { ... } finally {
+          ...
+          $CONTEXT.enforceCallingOrSelfPermission($PERMISSION, ...)
+          ...
+      }
+  - pattern-not-inside: |-
+      try { ... } catch ($E: $T) { ... } finally {
+          ...
+          return $VALUE
+          ...
+      }
+  - pattern-not-inside: |-
+      try { ... } catch ($E: $T) { ... } finally {
+          ...
+          throw $VALUE
+          ...
+      }
+  - pattern-not-inside: |-
+      try { ... } catch ($E: $T) { ... } finally {
+          ...
+          $CONTEXT.enforceCallingPermission($PERMISSION, ...)
+          ...
+      }
+  - pattern-not-inside: |-
+      try { ... } catch ($E: $T) { ... } finally {
+          ...
+          $CONTEXT.enforceCallingOrSelfPermission($PERMISSION, ...)
+          ...
+      }
+  options:
+    go_deeper_stmt: false
+    go_deeper_expr: false
+    implicit_deep_exprstmt: false
